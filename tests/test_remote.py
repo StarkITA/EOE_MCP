@@ -140,3 +140,16 @@ def test_login_page_requires_key(monkeypatch):
 def test_login_page_without_key_redirects(monkeypatch):
     client = _login_client(monkeypatch, None)
     assert client.get("/login").status_code == 303
+
+
+def test_login_key_separate_from_mcp_token(monkeypatch):
+    monkeypatch.delenv("EVE_MCP_AUTH_TOKEN", raising=False)
+    monkeypatch.setenv("EVE_MCP_LOGIN_KEY", "browser-key")
+    monkeypatch.setenv("EVE_MCP_ALLOW_NO_AUTH", "1")
+    s = RemoteSettings.from_env_and_args(["--transport", "http", "--host", "0.0.0.0"])
+    s.check_auth_config()
+    assert s.auth_token is None and s.effective_login_key == "browser-key"
+
+    monkeypatch.delenv("EVE_MCP_LOGIN_KEY")
+    monkeypatch.setenv("EVE_MCP_AUTH_TOKEN", "mcp-token")
+    assert RemoteSettings.from_env_and_args([]).effective_login_key == "mcp-token"

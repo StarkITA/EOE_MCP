@@ -46,6 +46,7 @@ class RemoteSettings:
     allowed_hosts: list[str] = field(default_factory=list)
     allowed_origins: list[str] = field(default_factory=list)
     callback_path: Optional[str] = None
+    login_key: Optional[str] = None
 
     @classmethod
     def from_env_and_args(cls, argv: list[str]) -> "RemoteSettings":
@@ -66,7 +67,13 @@ class RemoteSettings:
             allowed_hosts=_env_list("EVE_MCP_ALLOWED_HOSTS"),
             allowed_origins=_env_list("EVE_MCP_ALLOWED_ORIGINS"),
             callback_path=os.environ.get("EVE_MCP_CALLBACK_PATH") or None,
+            login_key=os.environ.get("EVE_MCP_LOGIN_KEY") or None,
         )
+
+    @property
+    def effective_login_key(self) -> Optional[str]:
+        """Key for the browser /login page: EVE_MCP_LOGIN_KEY, else the MCP token."""
+        return self.login_key or self.auth_token
 
     def check_auth_config(self) -> None:
         """Refuse to expose an unauthenticated server beyond loopback by mistake."""
@@ -75,8 +82,8 @@ class RemoteSettings:
         if self.host not in LOOPBACK_HOSTS:
             raise ValueError(
                 f"Refusing to listen on {self.host} without authentication. Set "
-                "EVE_MCP_AUTH_TOKEN, or EVE_MCP_ALLOW_NO_AUTH=1 if your reverse proxy "
-                "already authenticates requests."
+                "EVE_MCP_AUTH_TOKEN, or EVE_MCP_ALLOW_NO_AUTH=1 to leave the MCP endpoint "
+                "open (e.g. your reverse proxy authenticates requests)."
             )
 
 

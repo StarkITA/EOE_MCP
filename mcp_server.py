@@ -1387,7 +1387,7 @@ def main():
             callback_path = urlparse(_get_config().eve_sso.callback_url).path or "/callback"
         except ValueError:
             callback_path = "/callback"  # no config yet; login tool will report it
-    _register_http_routes(callback_path, settings.auth_token)
+    _register_http_routes(callback_path, settings.effective_login_key)
     _http_mode = True
 
     if settings.transport == "sse":
@@ -1399,7 +1399,12 @@ def main():
     if settings.auth_token:
         app = BearerTokenMiddleware(app, settings.auth_token, {"/health", "/login", callback_path})
     else:
-        print("Warning: HTTP transport running without EVE_MCP_AUTH_TOKEN", file=sys.stderr)
+        print("WARNING: the MCP endpoint is open (no EVE_MCP_AUTH_TOKEN): anyone who can "
+              "reach it can use your characters' data.", file=sys.stderr)
+    if not settings.effective_login_key:
+        print("WARNING: /login has no access key (EVE_MCP_LOGIN_KEY): anyone who can reach "
+              "it can link characters. Set the key or protect /login on your proxy.",
+              file=sys.stderr)
 
     uvicorn.run(app, host=settings.host, port=settings.port,
                 proxy_headers=True, forwarded_allow_ips="*")

@@ -257,7 +257,8 @@ HTTP settings (flags win over environment variables):
 | `EVE_MCP_PORT` | `--port` | `8000` | Listen port |
 | `EVE_MCP_PATH` | `--path` | `/mcp` (`/sse` for SSE) | MCP endpoint path |
 | `EVE_MCP_AUTH_TOKEN` | | none | Require `Authorization: Bearer <token>` on every request |
-| `EVE_MCP_ALLOW_NO_AUTH` | | `0` | Set to `1` to run without a token when your proxy authenticates |
+| `EVE_MCP_ALLOW_NO_AUTH` | | `0` | Set to `1` to leave the MCP endpoint open (no token) |
+| `EVE_MCP_LOGIN_KEY` | | `EVE_MCP_AUTH_TOKEN` | Access key for the browser `/login` page, independent of the MCP endpoint |
 | `EVE_MCP_ALLOWED_HOSTS` | | none | Comma-separated public host names; enables Host header validation |
 | `EVE_MCP_ALLOWED_ORIGINS` | | none | Allowed `Origin` values when `EVE_MCP_ALLOWED_HOSTS` is set (browser clients) |
 | `EVE_MCP_CALLBACK_PATH` | | path of `callback_url` | Path of the SSO callback route, if the proxy rewrites paths |
@@ -272,6 +273,15 @@ The server holds the tokens of all your characters, so never expose it without a
 - **Authentication on the proxy** (basic auth, mTLS, SSO forward-auth, IP allow-list...): set `EVE_MCP_ALLOW_NO_AUTH=1`. Leave the proxy's rules open for the callback path, or character login won't complete.
 
 The server refuses to listen on a non-loopback address with neither of the two set.
+
+The browser login page has its own key, `EVE_MCP_LOGIN_KEY` (it falls back to `EVE_MCP_AUTH_TOKEN`). To keep `/login` protected while leaving the MCP endpoint open, for example for a client that can't send a bearer header:
+
+```bash
+EVE_MCP_ALLOW_NO_AUTH=1
+EVE_MCP_LOGIN_KEY=<long random key>
+```
+
+The server logs a warning at startup whenever the MCP endpoint or `/login` is unprotected.
 
 ### Docker setup
 
@@ -364,9 +374,9 @@ Then set `EVE_MCP_ALLOWED_HOSTS=eve.example.com` in `.env` and restart, so reque
 
 **4. Add your characters**
 
-The simplest way is the login page: open `https://eve.example.com/login` in a browser, enter the access key (your `EVE_MCP_AUTH_TOKEN`), then log in with EVE Online and pick the character. The confirmation page shows the character's portrait, corporation and alliance. Repeat for each character.
+The simplest way is the login page: open `https://eve.example.com/login` in a browser, enter the access key (`EVE_MCP_LOGIN_KEY`, or `EVE_MCP_AUTH_TOKEN` if you didn't set one), then log in with EVE Online and pick the character. The confirmation page shows the character's portrait, corporation and alliance. Repeat for each character.
 
-The access key is there because `/login` is reachable from the internet: without it, anyone could link their own characters to your server. If `EVE_MCP_ALLOW_NO_AUTH=1` (your proxy authenticates), the page skips the key and starts the login directly, so **protect `/login` on the proxy** while leaving the callback path open.
+The access key is there because `/login` is reachable from the internet: without it, anyone could link their own characters to your server. If neither key is set, the page starts the login directly, so **protect `/login` on the proxy** while leaving the callback path open.
 
 You can also ask your assistant:
 
