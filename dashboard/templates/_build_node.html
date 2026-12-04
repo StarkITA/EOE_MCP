@@ -26,12 +26,12 @@
         <label>TE<input type="number" name="te" min="0" max="20" value="{{ j.te }}"></label>
         <label>BPC ISK/run<input type="text" name="bpc" value="{{ '%.0f'|format(n.bpc_isk_run) if n.bpc_isk_run else '' }}" placeholder="0"></label>
         {% if n.is_root %}<label>Prezzo vendita<input type="text" name="price" value="{{ '%.0f'|format(n.price_override) if n.price_override is not none else '' }}" placeholder="{{ '%.0f'|format(n.price) }}"></label>{% endif %}
-        <label class="wide">Struttura<select name="facility">
-          <option value="">(auto{{ ': ' ~ j.facility_name if j.facility_auto and j.facility_name else '' }})</option>
+        <label class="wide">Struttura <span class="has-tip info" data-tip="{{ j.facility_name or 'Stazione NPC' }}: {{ j.facility_reason }}" tabindex="0">ⓘ</span><select name="facility" title="{{ j.facility_reason }}">
+          <option value="">auto: {{ j.facility_name or 'stazione NPC' }}</option>
           {% for f in facilities %}<option {{ 'selected' if n.facility_choice and f.name|lower == n.facility_choice|lower }}>{{ f.name }}</option>{% endfor %}</select></label>
         <button type="submit" class="ghost">Salva</button>
       </form>
-      <div class="muted small">{{ j.runs }} run · {{ j.result.time }} · {{ j.facility_name or 'stazione NPC' }} · {{ j.me_source }}</div>
+      <div class="muted small">{{ j.runs }} run · {{ j.result.time }} · <span class="has-tip" data-tip="{{ j.facility_reason }}" tabindex="0">{{ j.facility_name or 'stazione NPC' }}{{ ' (auto)' if not n.facility_choice }}</span> · {{ j.me_source }}</div>
       {% elif n.buildable or not n.is_root %}
       <form method="post" action="/industria/progetti/{{ project.id }}/nodi/{{ n.type_id }}" class="bnode-form">
         <label>Prezzo unitario<input type="text" name="price" value="{{ '%.2f'|format(n.price_override) if n.price_override is not none else '' }}" placeholder="{{ '%.2f'|format(n.price) }}"></label>

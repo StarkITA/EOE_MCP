@@ -287,6 +287,7 @@ class Job:
     result: dict = field(default_factory=dict)
     facility_name: Optional[str] = None
     facility_auto: bool = False
+    facility_reason: str = ""
     produced: int = 0
     materials_cost: float = 0.0
     install: float = 0.0
@@ -440,9 +441,13 @@ def build_plan(db: Database, sde: SDE, project: dict, facilities: dict[str, Faci
         if o.get("te") is not None:
             job.te = int(o["te"])
 
+        from dashboard.charts import isk
         chosen = facilities.get((o.get("facility") or "").lower()) if o.get("facility") else None
-        if chosen is None:
+        reason = "scelta a mano per questo componente" if chosen else ""
+        if chosen is None and defaults[activity] is not None:
             chosen = defaults[activity]
+            reason = ("struttura per reazioni del progetto" if activity == "reaction"
+                      else "struttura per manufacture del progetto")
         supercap = tax_kind(activity, sde.group_name(type_id)) == "supercapital_manufacturing"
         yards = [f for f in facilities.values() if f.supercapital_yard] if supercap else []
         name = sde.type_name(type_id)
@@ -457,10 +462,19 @@ def build_plan(db: Database, sde: SDE, project: dict, facilities: dict[str, Faci
         if chosen is None:
             candidates = yards or [f for f in facilities.values() if facility_can(f, activity)]
             if candidates:
-                scored = [(job_value(run_job(job.blueprint_type_id, job.runs, job.me, job.te, f,
-                                             activity)), f.name.lower(), f) for f in candidates]
-                chosen = min(scored, key=lambda x: (x[0], x[1]))[2]
+                scored = sorted(
+                    ((job_value(run_job(job.blueprint_type_id, job.runs, job.me, job.te, f,
+                                        activity)), f.name.lower(), f) for f in candidates),
+                    key=lambda x: (x[0], x[1]))
+                chosen = scored[0][2]
                 job.facility_auto = True
+                head = ("solo le strutture con il flag cantiere supercapital; " if yards else "")
+                reason = (f"{head}la più economica per questo job (materiali + install):\n"
+                          + "\n".join(f"{'→ ' if i == 0 else '   '}{f.name}: {isk(v)} ISK"
+                                       for i, (v, _, f) in enumerate(scored[:6])))
+            else:
+                reason = "nessuna struttura salvata adatta: stazione NPC senza bonus"
+        job.facility_reason = reason
         job.result = run_job(job.blueprint_type_id, job.runs, job.me, job.te, chosen, activity)
         job.facility_name = chosen.name if chosen else None
         job.result["facility_name"] = job.facility_name

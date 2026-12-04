@@ -63,6 +63,7 @@ def test_plan_flags_missing_bpo_and_uses_owned_me(ienv, sde):
     assert (rifter.me, rifter.te) == (10, 20)
     assert rifter.result["job_cost"]["facility_tax_kind"] == "manufacturing"
     assert rifter.result["facility_name"] == "Test Sotiyo"
+    assert rifter.facility_reason == "struttura per manufacture del progetto"
     assert plan["job_cost"] > 0
     assert {r["type_id"] for r in plan["raw"]} == {34, 35, 36}
     assert plan["raw_value"] == pytest.approx(sum(r["value"] for r in plan["raw"]))
@@ -472,9 +473,12 @@ def test_auto_facility_picks_cheapest(ienv, sde):
     plan = ind.build_plan(db, sde, ind.get_project(db, pid), {"station": station, "test sotiyo": SOTIYO}, {})
     job = plan["jobs"][0]
     assert job.facility_name == "Test Sotiyo" and job.facility_auto  # cheaper overall
+    assert "più economica" in job.facility_reason and "→ Test Sotiyo" in job.facility_reason
+    assert "Station" in job.facility_reason
     ind.set_node(db, pid, 587, facility="Station")
     plan = ind.build_plan(db, sde, ind.get_project(db, pid), {"station": station, "test sotiyo": SOTIYO}, {})
     assert plan["jobs"][0].facility_name == "Station" and not plan["jobs"][0].facility_auto
+    assert plan["jobs"][0].facility_reason == "scelta a mano per questo componente"
 
 
 def test_calculate_job_warns_supercap_without_yard(sde):
@@ -492,7 +496,8 @@ def test_tree_page_and_node_actions(iweb, ienv):
     ind.add_item(db, pid, 671, 1)
     page = client.get(f"/industria/progetti/{pid}").text
     assert "Albero di produzione" in page and "Costruisci invece" in page
-    assert "materiale di base" in page and "(auto: Yard)" in page
+    assert "materiale di base" in page and "auto: Yard" in page
+    assert "cantiere supercapital; la più economica" in page
     r = client.post(f"/industria/progetti/{pid}/nodi/21027", data={"action": "build"},
                     follow_redirects=False)
     assert r.status_code == 303 and r.headers["location"].endswith("#n21027")
