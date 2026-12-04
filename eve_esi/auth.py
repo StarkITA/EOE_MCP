@@ -5,6 +5,8 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import os
+import sys
 import secrets
 import threading
 import time
@@ -167,11 +169,14 @@ class EVEAuth:
         _CallbackHandler.auth_state = None
         _CallbackHandler.error = None
 
-        # Start local server for callback
-        server = HTTPServer(("localhost", port), _CallbackHandler)
+        # Start local server for callback. Inside a container set
+        # EVE_CALLBACK_BIND_HOST=0.0.0.0 so the published port reaches it.
+        bind_host = os.environ.get("EVE_CALLBACK_BIND_HOST", "localhost")
+        server = HTTPServer((bind_host, port), _CallbackHandler)
         server.timeout = 120  # 2 minute timeout
 
-        # Open browser
+        # Open browser; print the URL too for headless setups (e.g. Docker)
+        print(f"If your browser does not open, visit this URL:\n{auth_url}\n", file=sys.stderr)
         webbrowser.open(auth_url)
 
         # Wait for callback
