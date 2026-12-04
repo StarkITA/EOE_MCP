@@ -18,10 +18,10 @@ from mcp.server.fastmcp import FastMCP
 from eve_esi.config import AppConfig
 from eve_esi.client import ESIClient, ESIError
 from eve_esi.endpoints import characters, skills, assets, wallet, fittings, market, universe
-from eve_esi.endpoints import navigation, hauling, fitting_analysis, industry
+from eve_esi.endpoints import navigation, hauling, fitting_analysis, industry, structures
 from eve_esi.endpoints import skills as skills_mod
 from eve_esi import industry_calc
-from eve_esi.facilities import FacilityProfile, FacilityStore, RigProfile
+from eve_esi.facilities import STRUCTURE_TYPES, FacilityProfile, FacilityStore, RigProfile
 from eve_esi.sde import SDE, SDEError, SDEManager
 from eve_esi.remote import PendingLogins
 
@@ -961,8 +961,8 @@ def find_blueprint(name: str) -> str:
 @mcp.tool()
 def save_industry_facility(
     name: str,
-    solar_system: str,
-    structure_type: str = "npc_station",
+    solar_system: str | None = None,
+    structure_type: str | None = None,
     tax_rate: float = 0.25,
     rigs: list[str] | None = None,
     structure_id: int | None = None,
@@ -975,13 +975,16 @@ def save_industry_facility(
     Args:
         name: Profile name, e.g. "Home Raitaru".
         solar_system: Solar system name or ID (security status is looked up via ESI).
+            Optional when structure_id is given.
         structure_type: npc_station, raitaru, azbel, sotiyo, astrahus, fortizar,
-            keepstar, athanor or tatara.
+            keepstar, athanor or tatara. Optional when structure_id is given
+            (default npc_station otherwise).
         tax_rate: Facility industry tax in percent (NPC stations: 0.25).
         rigs: Full rig names, e.g.
             "Standup M-Set Basic Medium Ship Manufacturing Material Efficiency II".
             Bonuses and security multipliers are read from the SDE.
-        structure_id: Optional player structure ID, for reference.
+        structure_id: Player structure ID (see list_structures) or NPC station ID.
+            System and structure type are filled in from ESI.
         notes: Free text.
     """
     try:
@@ -990,6 +993,25 @@ def save_industry_facility(
         return json.dumps({"error": str(e)})
     client = _get_public_client()
     try:
+        if structure_id is not None:
+            if structure_id >= structures.PLAYER_STRUCTURE_MIN_ID:
+                info = structures.get_structure(_get_client(), structure_id)
+                if info is None:
+                    raise ValueError(f"Structure {structure_id} is not accessible to the active character")
+                type_key = {v["type_id"]: k for k, v in STRUCTURE_TYPES.items()}.get(info.get("type_id"))
+                if structure_type is None and type_key is None:
+                    raise ValueError(
+                        f"Structure type '{sde.type_name(info.get('type_id'))}' has no known industry "
+                        f"bonuses; pass structure_type explicitly ({', '.join(STRUCTURE_TYPES)})")
+                structure_type = structure_type or type_key
+            else:
+                info = universe.get_station_info(client, structure_id)
+                structure_type = structure_type or "npc_station"
+            solar_system = solar_system or str(info["solar_system_id" if "solar_system_id" in info else "system_id"])
+            notes = notes or info.get("name")
+        if solar_system is None:
+            raise ValueError("solar_system is required when structure_id is not given")
+        structure_type = structure_type or "npc_station"
         system = _resolve_system(client, solar_system)
         rig_profiles = []
         for rig_name in rigs or []:
@@ -1004,13 +1026,111 @@ def save_industry_facility(
             rigs=rig_profiles, structure_id=structure_id, notes=notes,
         )
         _get_facility_store().save(profile)
-    except (ValueError, ESIError, OSError) as e:
+    except (ValueError, ESIError, OSError, RuntimeError) as e:
         return json.dumps({"error": str(e)})
     out = profile.model_dump()
     out["security_class"] = profile.security_class
     unknown = [r.name for r in profile.rigs if r.type_id is None]
     if unknown:
         out["warning"] = f"Rigs not found in SDE (bonuses guessed from name): {unknown}"
+    return json.dumps(out, indent=2)
+
+
+@mcp.tool()
+def list_structures(
+    solar_system: str,
+    character_id: int | None = None,
+    all_characters: bool = False,
+    include_assets: bool = True,
+    include_npc_stations: bool = True,
+) -> str:
+    """List player structures (Raitaru, Azbel, Sotiyo, Athanor, Tatara, citadels...)
+    and NPC stations in a solar system, to pick a facility for industry calculations.
+
+    Player structures are only visible to characters with docking access, so they
+    are found through structure search, the character's industry jobs and assets,
+    and the corporation's structures (with services, if the character has the role).
+    Rigs and tax are not in ESI: use save_industry_facility with structure_id to
+    turn a structure into a facility profile.
+
+    Args:
+        solar_system: Solar system name or ID, e.g. "5LJ-MD".
+        character_id: Character whose access is used (default: active character).
+        all_characters: Combine what every logged-in character can see.
+        include_assets: Also scan asset locations (slower for large asset lists).
+        include_npc_stations: Include NPC stations in the system.
+    """
+    public = _get_public_client()
+    try:
+        system = _resolve_system(public, solar_system)
+        clients = _get_all_clients() if all_characters else [_get_client(character_id)]
+    except (ValueError, ESIError, RuntimeError) as e:
+        return json.dumps({"error": str(e)})
+
+    rows: dict[int, dict[str, Any]] = {}
+    warnings: set[str] = set()
+    inaccessible = 0
+    for client in clients:
+        token = client.auth.token_store.get(client.character_id) if client.auth else None
+        name = token.character_name if token else str(client.character_id)
+        try:
+            found = structures.find_structures_in_system(
+                client, system["id"], system["name"], include_assets=include_assets)
+        except (ESIError, RuntimeError) as e:
+            warnings.add(f"{name}: {e}")
+            continue
+        warnings.update(found["warnings"])
+        inaccessible += found["inaccessible"]
+        for sid, row in found["structures"].items():
+            merged = rows.setdefault(sid, {**row, "accessible_by": []})
+            merged["found_via"] = sorted(set(merged["found_via"]) | set(row["found_via"]))
+            for key in ("services", "state"):
+                if key in row:
+                    merged[key] = row[key]
+            merged["accessible_by"].append(name)
+
+    npc = []
+    if include_npc_stations:
+        try:
+            npc = structures.get_npc_stations(public, system["id"])
+        except ESIError as e:
+            warnings.add(f"NPC stations: {e}")
+
+    try:
+        sde: SDE | None = _get_sde()
+    except SDEError:
+        sde = None
+    type_keys = {v["type_id"]: k for k, v in STRUCTURE_TYPES.items() if v["type_id"]}
+    owner_ids = [r["owner_id"] for r in [*rows.values(), *npc] if r.get("owner_id")]
+    try:
+        owners = {n["id"]: n["name"] for n in universe.resolve_names(public, owner_ids)}
+    except ESIError:
+        owners = {}
+    profiles = {p.structure_id: p.name for p in _get_facility_store().list() if p.structure_id}
+
+    def enrich(row: dict[str, Any], key: str) -> dict[str, Any]:
+        tid = row.get("type_id")
+        row["type_name"] = sde.type_name(tid) if sde and tid else None
+        row["structure_type"] = "npc_station" if key == "station_id" else type_keys.get(tid)
+        row["owner_name"] = owners.get(row.get("owner_id"))
+        row["facility_profile"] = profiles.get(row[key])
+        return row
+
+    out = {
+        "solar_system": system,
+        "structures": sorted((enrich(r, "structure_id") for r in rows.values()),
+                             key=lambda r: (r["structure_type"] is None, r.get("name") or "")),
+        "npc_stations": [enrich(r, "station_id") for r in npc],
+        "characters_checked": len(clients),
+    }
+    if inaccessible:
+        out["inaccessible_structures"] = (
+            f"{inaccessible} known structure(s) could not be read (no docking access); "
+            "their system is unknown.")
+    if warnings:
+        out["warnings"] = sorted(warnings)
+    out["next_step"] = ("To use one in calculations: save_industry_facility(name=..., "
+                        "structure_id=<id>, tax_rate=..., rigs=[...]).")
     return json.dumps(out, indent=2)
 
 
@@ -1152,10 +1272,40 @@ def calculate_industry_job(
 # Entry Point
 # ──────────────────────────────────────────────
 
-def _register_http_routes(callback_path: str) -> None:
-    """Routes served next to the MCP endpoint when running over HTTP."""
+def _register_http_routes(callback_path: str, login_key: str | None = None) -> None:
+    """Routes served next to the MCP endpoint when running over HTTP.
+
+    ``login_key`` protects the browser login page (/login); when None, the page
+    starts the SSO login directly and the reverse proxy must protect it.
+    """
+    import hmac
+    from urllib.parse import parse_qs
     from starlette.requests import Request
-    from starlette.responses import HTMLResponse, JSONResponse
+    from starlette.responses import HTMLResponse, JSONResponse, RedirectResponse
+    from eve_esi.login_page import render_error, render_login_form
+
+    def _start_login() -> RedirectResponse | HTMLResponse:
+        from eve_esi.auth import EVEAuth
+        try:
+            config = _get_config()
+        except ValueError as e:
+            return HTMLResponse(render_error(str(e), "EVE SSO is not configured on this server."),
+                                status_code=500)
+        return RedirectResponse(_pending_logins.start(EVEAuth(config)), status_code=303)
+
+    @mcp.custom_route("/login", methods=["GET", "POST"])
+    async def login_page(request: Request) -> HTMLResponse | RedirectResponse:
+        if login_key is None:
+            return _start_login()
+        if request.method == "GET":
+            return HTMLResponse(render_login_form())
+        form = parse_qs((await request.body()).decode("utf-8", "replace"))
+        key = form.get("key", [""])[0]
+        if not hmac.compare_digest(key.encode(), login_key.encode()):
+            import anyio
+            await anyio.sleep(1)  # slow down guessing
+            return HTMLResponse(render_login_form("Wrong access key."), status_code=401)
+        return _start_login()
 
     @mcp.custom_route("/health", methods=["GET"])
     async def health(request: Request) -> JSONResponse:
@@ -1165,7 +1315,7 @@ def _register_http_routes(callback_path: str) -> None:
     async def sso_callback(request: Request) -> HTMLResponse:
         import anyio
         from eve_esi.auth import EVEAuth
-        from eve_esi.login_page import fetch_identity, render_error, render_success
+        from eve_esi.login_page import fetch_identity, render_success
 
         params = request.query_params
         if "error" in params:
@@ -1237,7 +1387,7 @@ def main():
             callback_path = urlparse(_get_config().eve_sso.callback_url).path or "/callback"
         except ValueError:
             callback_path = "/callback"  # no config yet; login tool will report it
-    _register_http_routes(callback_path)
+    _register_http_routes(callback_path, settings.auth_token)
     _http_mode = True
 
     if settings.transport == "sse":
@@ -1247,7 +1397,7 @@ def main():
         mcp.settings.streamable_http_path = settings.path
         app = mcp.streamable_http_app()
     if settings.auth_token:
-        app = BearerTokenMiddleware(app, settings.auth_token, {"/health", callback_path})
+        app = BearerTokenMiddleware(app, settings.auth_token, {"/health", "/login", callback_path})
     else:
         print("Warning: HTTP transport running without EVE_MCP_AUTH_TOKEN", file=sys.stderr)
 

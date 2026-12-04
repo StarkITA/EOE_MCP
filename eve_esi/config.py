@@ -26,6 +26,8 @@ DEFAULT_SCOPES = [
     "esi-clones.read_implants.v1",
     "esi-contracts.read_character_contracts.v1",
     "esi-universe.read_structures.v1",
+    "esi-search.search_structures.v1",
+    "esi-corporations.read_structures.v1",
 ]
 
 ESI_BASE_URL = "https://esi.evetech.net/latest"

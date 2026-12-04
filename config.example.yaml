@@ -25,6 +25,10 @@ eve_sso:
     - "esi-clones.read_implants.v1"
     - "esi-contracts.read_character_contracts.v1"
     - "esi-universe.read_structures.v1"
+    # Used by list_structures to find structures you can dock at, and your
+    # corporation's structures with their services (needs the Station Manager role).
+    - "esi-search.search_structures.v1"
+    - "esi-corporations.read_structures.v1"
 
 # Where to store authentication tokens (encrypted)
 token_storage:
