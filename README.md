@@ -334,23 +334,13 @@ mindmap
 | Tool | Description |
 |---|---|
 | `sde_status` / `sde_update` | Local copy of CCP's Static Data Export (auto-downloaded, checked daily) |
-| `find_blueprint` | Base materials, products and time of a blueprint (by item or blueprint name) |
+| `find_blueprint` | Base materials, products and time of a blueprint |
 | `save_industry_facility` | Save a facility profile: structure type, system, rigs, industry tax |
 | `list_industry_facilities` / `delete_industry_facility` | Manage saved facility profiles |
 | `get_system_cost_index` | Industry cost indices of a solar system |
-| `calculate_industry_job` | Materials, time, job cost (EIV × cost index, tax, SCC 4%, alpha tax) and optional profit |
+| `calculate_industry_job` | Materials, time, job cost and optional profit of a manufacturing or reaction job |
 
-`calculate_industry_job` applies blueprint ME/TE, structure hull bonuses (e.g. Raitaru −1% material, −15% time, −3% cost), rig bonuses with the high/low/null-sec multiplier, and the character's Industry / Advanced Industry / Reactions skills (read from ESI, or assumed at level 5).
-
-ESI does not expose a structure's rigs or tax, so they are saved once with `save_industry_facility` in `facilities.json`. Rig bonuses and security multipliers are read from the SDE dogma; which products a rig affects is derived from its name (e.g. *Basic Medium Ship*, *Equipment*, *Ammunition*). Edit `facilities.json` and set `categories` / `groups` on a rig to override that.
-
-The SDE tables are downloaded from `https://sde.evetech.net` into `sde_cache/` (override with `EVE_SDE_DIR` / `EVE_SDE_BASE_URL`). If the update check fails, the cached copy is used.
-
-Example prompts:
-```
-"Save my Raitaru in Hek with 1% tax and the Basic Small Ship ME I and TE I rigs"
-"How much does it cost to build 10 Rifters with a ME10/TE20 blueprint in my Raitaru? Use Jita sell prices"
-```
+See the [Industry Guide](#industry-guide) for setup, facility profiles, examples and formulas.
 
 ### Universe & Navigation
 
@@ -438,6 +428,270 @@ These tools operate on **all** authenticated characters at once — no need to q
 - **`compare_skills_across_characters`** — Compare specific skills or total SP side-by-side
 - **`compare_wallets`** — All wallet balances + fleet total ISK
 - **`check_fit_readiness`** — Check which characters can fly a given fit and what they're missing
+
+---
+
+## Industry Guide
+
+The industry tools calculate what a manufacturing or reaction job needs and costs in a specific facility: materials after ME and rig bonuses, job duration after TE, structure and skills, the job installation cost, and optionally the profit at market prices.
+
+They combine three data sources:
+
+| Source | What it provides | Where it lives |
+|---|---|---|
+| CCP Static Data Export (SDE) | Blueprint materials, products and times; item names, groups and categories; rig and structure bonuses (dogma) | `sde_cache/` (downloaded automatically) |
+| Public ESI | System cost indices, adjusted prices, regional market orders, system security | Fetched live (cost indices and adjusted prices cached for 1 hour) |
+| Your facility profiles | Structure type, system, rigs and industry tax, which ESI does not expose | `facilities.json` |
+| Authenticated ESI (optional) | Industry, Advanced Industry and Reactions skill levels of a character | Your existing login (`esi-skills.read_skills.v1`) |
+
+None of the industry tools need a logged-in character: without one, skills are assumed at level 5.
+
+### 1. Setup
+
+Nothing extra to install beyond the normal [Installation](#installation). To run the tests as well:
+
+```bash
+pip install -e ".[dev]"
+python -m pytest
+```
+
+Optional environment variables:
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `EVE_SDE_DIR` | `sde_cache` | Where the SDE tables are stored |
+| `EVE_SDE_BASE_URL` | `https://sde.evetech.net` | SDE server (change only for a mirror) |
+| `EVE_FACILITIES_PATH` | `facilities.json` | Where facility profiles are stored |
+
+Relative paths are resolved from the directory the MCP server is started in. If your AI client starts the server from another directory, set absolute paths.
+
+### 2. The SDE: first run and updates
+
+The first industry tool you call downloads the SDE tables it needs (`blueprints`, `types`, `groups`, `categories`, `typeDogma`) as JSON Lines. This takes a little while once; after that the data is loaded from disk.
+
+- **Automatic updates:** once every 24 hours, the next industry call checks whether CCP has published a new release and re-downloads only if it has.
+- **Offline:** if the check fails (no network, CCP down), the cached copy is used. Only a missing cache is an error.
+- **Manual control:** ask *"What SDE version do you have?"* (`sde_status`) or *"Update the SDE"* (`sde_update`, with `force=true` to re-download anyway).
+
+`sde_status` returns something like:
+
+```json
+{
+  "cache_dir": "/home/me/EOE_MCP/sde_cache",
+  "downloaded": true,
+  "release": "20261116T124006Z",
+  "downloaded_at": 1764864000.0,
+  "checked_at": 1764864000.0
+}
+```
+
+### 3. Facility profiles
+
+A profile describes one place where you install jobs. Save it once, then refer to it by name.
+
+> *"Save my Raitaru in Amamake as 'Home Raitaru', 1% tax, with the Standup M-Set Basic Small Ship Manufacturing Material Efficiency I and Time Efficiency I rigs"*
+
+This calls `save_industry_facility`, which:
+
+1. resolves the system name through ESI and stores its security status;
+2. looks up each rig by its exact name in the SDE, so its bonuses and security multipliers come from game data;
+3. saves the profile in `facilities.json` (saving the same name again replaces it).
+
+Parameters:
+
+| Parameter | Meaning |
+|---|---|
+| `name` | Profile name, case-insensitive when used later |
+| `solar_system` | System name or ID |
+| `structure_type` | `npc_station`, `raitaru`, `azbel`, `sotiyo`, `astrahus`, `fortizar`, `keepstar`, `athanor`, `tatara` |
+| `tax_rate` | Industry tax in percent, as set by the structure owner (NPC stations: `0.25`) |
+| `rigs` | Full rig names as shown in game. Names not found in the SDE are kept, with bonuses guessed from the name, and the reply carries a warning |
+| `structure_id`, `notes` | For your reference only |
+
+Use `list_industry_facilities` to see them and `delete_industry_facility` to remove one.
+
+#### Editing `facilities.json` by hand
+
+The file is plain JSON keyed by lower-case profile name. Each rig accepts these fields:
+
+```json
+{
+  "name": "Standup M-Set Basic Small Ship Manufacturing Material Efficiency I",
+  "type_id": 43920,
+  "me_bonus": null,
+  "te_bonus": null,
+  "cost_bonus": null,
+  "categories": [],
+  "groups": [],
+  "activity": "manufacturing"
+}
+```
+
+- `me_bonus` / `te_bonus` / `cost_bonus`: percentages **before** the security multiplier (e.g. `2.0` for a T1 material rig). Leave `null` to read them from the SDE.
+- `categories` / `groups`: SDE category or group names the rig applies to (e.g. `["Drone", "Fighter"]` or `["Frigate"]`). When both are empty, applicability is derived from the rig name (see [Limitations](#7-limitations)). Setting either one overrides the name-based guess.
+- `activity`: `manufacturing` or `reaction`. Rig names containing "Reactor" are saved as `reaction`.
+
+### 4. Tools and examples
+
+#### `find_blueprint`
+
+> *"What does a Rifter blueprint need?"*
+
+Accepts the product name, the blueprint name or a type ID, and returns base (ME 0) materials, products and time for every activity in the SDE.
+
+#### `get_system_cost_index`
+
+> *"What's the manufacturing cost index in Amamake?"*
+
+Sample output (illustrative values):
+
+```json
+{
+  "solar_system": {"id": "...", "name": "Amamake", "security_status": "..."},
+  "cost_indices": {"manufacturing": 0.05, "reaction": 0.02, "invention": 0.04}
+}
+```
+
+A system with no recent industry has no entry in ESI and returns empty indices (treated as 0 in calculations).
+
+#### `calculate_industry_job`
+
+> *"How much does it cost to build 10 Rifters with an ME 10 / TE 20 blueprint in Home Raitaru? Use Jita sell prices."*
+
+| Parameter | Default | Meaning |
+|---|---|---|
+| `item` | | Product or blueprint name, or type ID |
+| `runs` | `1` | Number of runs |
+| `me`, `te` | `0` | Blueprint ME (0–10) and TE (0–20). Ignored for reactions |
+| `facility` | none | Saved profile. Without it: no bonuses, 0.25% tax and cost index 0, so save even NPC stations as a profile (`structure_type=npc_station`) to get their real cost index |
+| `character_id` | active character | Whose skills to read |
+| `use_character_skills` | `true` | `false` assumes all relevant skills at 5 |
+| `alpha_clone` | `false` | Add the 0.25% alpha clone tax |
+| `include_job_cost` | `true` | Fetch cost index and adjusted prices |
+| `price_source` | `none` | `sell` (lowest sell) or `buy` (highest buy) regional prices for materials and product |
+| `region_id` | `10000002` | Region for `price_source` (The Forge) |
+
+Sample output (illustrative prices, trimmed):
+
+```json
+{
+  "activity": "manufacturing",
+  "product": {"type_id": 587, "name": "Rifter", "quantity": 10},
+  "runs": 10, "me": 10, "te": 20,
+  "facility": "Home Raitaru",
+  "security_class": "lowsec",
+  "modifiers": {
+    "material_multiplier": 0.857142,
+    "time_multiplier": 0.286688,
+    "hull": {"me": 0.99, "te": 0.85, "cost": 0.97},
+    "rigs_applied": [
+      {"name": "Standup M-Set Basic Small Ship Manufacturing Material Efficiency I",
+       "me_bonus_pct": 3.8, "te_bonus_pct": 0.0, "security_multiplier": 1.9},
+      {"name": "Standup M-Set Basic Small Ship Manufacturing Time Efficiency I",
+       "me_bonus_pct": 0.0, "te_bonus_pct": 38.0, "security_multiplier": 1.9}
+    ],
+    "skills": {"industry": 5, "advanced_industry": 5, "reactions": 5}
+  },
+  "materials": [
+    {"type_id": 34, "name": "Tritanium", "base_per_run": 32000, "quantity": 274286,
+     "unit_price": 5.0, "total_price": 1371430.0}
+  ],
+  "time_seconds": 17201,
+  "time": "04:46:41",
+  "job_cost": {
+    "estimated_item_value": 1880500.0,
+    "system_cost_index": 0.05,
+    "structure_cost_multiplier": 0.97,
+    "gross_cost": 91204.25,
+    "facility_tax": 18805.0,
+    "scc_surcharge": 75220.0,
+    "alpha_clone_tax": 0.0,
+    "total": 185229.25
+  },
+  "economics": {
+    "material_cost": 1886320.0,
+    "total_cost": 2071549.25,
+    "cost_per_unit": 207154.92,
+    "revenue": 4000000.0,
+    "profit": 1928450.75,
+    "margin_pct": 48.21
+  },
+  "sde_release": "20261116T124006Z"
+}
+```
+
+Always check `rigs_applied`: it lists exactly which rigs affected the job, so a missing or unexpected rig is easy to spot.
+
+More prompts that work well:
+
+```
+"Compare building 100 Hammerhead I in Home Raitaru vs my 'Jita 4-4' NPC station profile"
+"What's my profit margin on 5 runs of Wolf at ME 2 / TE 4, buying materials at Jita buy prices?"
+"Use the skills of my alt 'Industrialist Two' for this calculation"
+```
+
+### 5. Formulas
+
+**Materials** (rounded per job, at least one unit per run):
+
+```
+quantity = max(runs, ceil(round(base × runs × M, 2)))
+M        = (1 − ME/100) × hull_ME × Π(1 − rig_ME% × sec_mult / 100)
+```
+
+**Time:**
+
+```
+manufacturing: base × runs × (1 − TE/100) × hull_TE × Π(1 − rig_TE% × sec_mult / 100)
+               × (1 − 0.04 × Industry) × (1 − 0.03 × Advanced Industry)
+reaction:      base × runs × Π(1 − rig_TE% × sec_mult / 100) × (1 − 0.04 × Reactions)
+```
+
+**Job installation cost:**
+
+```
+EIV      = Σ base quantity (ME 0, no bonuses) × CCP adjusted price × runs
+job cost = EIV × (cost index × hull_cost × rig_cost)
+         + EIV × facility tax
+         + EIV × 4%      (SCC surcharge)
+         + EIV × 0.25%   (alpha clones only)
+```
+
+**Profit** (only with `price_source`): `revenue − (material cost + job cost)`, with materials priced at the quantities after bonuses.
+
+**Bonus values** (read from the SDE dogma when available, otherwise these defaults):
+
+| Item | Material | Time | Job cost |
+|---|---|---|---|
+| Raitaru | −1% | −15% | −3% |
+| Azbel | −1% | −20% | −4% |
+| Sotiyo | −1% | −30% | −5% |
+| Citadels, Athanor, Tatara, NPC station | — | — | — |
+| T1 / T2 engineering rig (ME) | −2.0% / −2.4% | | |
+| T1 / T2 engineering rig (TE) | | −20% / −24% | |
+
+| Security | Rig multiplier |
+|---|---|
+| High-sec (≥ 0.5) | ×1.0 |
+| Low-sec | ×1.9 |
+| Null-sec and wormholes | ×2.1 |
+
+### 6. Troubleshooting
+
+| Problem | What to do |
+|---|---|
+| `SDE not available and download failed` | The first download needs network access to the SDE server. Check your connection or proxy, then call `sde_update` |
+| `Item '...' not found. Similar: [...]` | Names must match exactly (case-insensitive). Use one of the suggested names or the type ID |
+| A rig is missing from `rigs_applied` | Check the rig name is exact (look for a warning when saving), or set `categories` / `groups` on it in `facilities.json` |
+| `skills_note: Character skills unavailable` | No logged-in character or the token lacks `esi-skills.read_skills.v1`; level 5 was assumed for all skills |
+| Cost index is 0 | The system has no recent industry activity in ESI, or no `facility` was given |
+
+### 7. Limitations
+
+- **Rig applicability is guessed from the rig name** (*Basic/Advanced Small/Medium/Large Ship*, *Capital Ship*, *Equipment*, *Ammunition*, *Drone and Fighter*, *Structure*, component rigs). Unusual rigs may not match; override them with `categories` / `groups`.
+- **Not modelled yet:** the Tatara/Athanor reaction role bonuses, T2 science skills and encryption skills, industry implants, invention, research and copying jobs.
+- **Market prices** come from the whole region (e.g. all of The Forge, not only Jita 4-4), one ESI request per item, so jobs with many materials take longer with `price_source`.
+- **The SDE is loaded into memory** when the first industry tool runs. Only industry-relevant dogma attributes are kept.
 
 ---
 
