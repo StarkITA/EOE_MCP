@@ -1376,7 +1376,8 @@ def _register_http_routes(callback_path: str, login_key: str | None = None) -> N
         # Logins started by the web dashboard share this callback: their state
         # starts with "dash-". Hand code/state over to the dashboard, which holds
         # the PKCE verifier and exchanges the code itself.
-        dash_url = os.environ.get("EVE_DASHBOARD_PUBLIC_URL", "").rstrip("/")
+        from eve_esi.remote import normalize_public_url
+        dash_url = normalize_public_url(os.environ.get("EVE_DASHBOARD_PUBLIC_URL"))
         if dash_url and (params.get("state") or "").startswith("dash-"):
             dash_path = os.environ.get("EVE_DASHBOARD_CALLBACK_PATH", "/auth/callback")
             return RedirectResponse(f"{dash_url}{dash_path}?{request.url.query}",

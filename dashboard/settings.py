@@ -8,6 +8,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
 
+from eve_esi.remote import normalize_public_url
+
 
 def _env(name: str, default: Optional[str] = None) -> Optional[str]:
     value = os.environ.get(name)
@@ -45,7 +47,7 @@ class DashboardSettings:
         s = cls(
             host=_env("EVE_DASHBOARD_HOST", "127.0.0.1"),
             port=int(_env("EVE_DASHBOARD_PORT", "8001")),
-            public_url=_env("EVE_DASHBOARD_PUBLIC_URL"),
+            public_url=normalize_public_url(_env("EVE_DASHBOARD_PUBLIC_URL")),
             callback_path=_env("EVE_DASHBOARD_CALLBACK_PATH", "/auth/callback"),
             db_path=_env("EVE_DASHBOARD_DB", "dashboard.db"),
             setup_key=_env("EVE_DASHBOARD_SETUP_KEY") or _env("EVE_MCP_LOGIN_KEY"),

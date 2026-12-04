@@ -165,3 +165,18 @@ def test_callback_forwards_dashboard_logins(monkeypatch):
     assert client.get("/callback?code=abc&state=other").status_code == 400
     monkeypatch.delenv("EVE_DASHBOARD_PUBLIC_URL")
     assert client.get("/callback?code=abc&state=dash-xyz").status_code == 400
+
+
+def test_normalize_public_url():
+    from eve_esi.remote import normalize_public_url
+    assert normalize_public_url("eve-dash.example.com/") == "https://eve-dash.example.com"
+    assert normalize_public_url("https://x.example/") == "https://x.example"
+    assert normalize_public_url("http://localhost:8001") == "http://localhost:8001"
+    assert normalize_public_url("  ") is None
+
+
+def test_callback_forward_without_scheme(monkeypatch):
+    client = _login_client(monkeypatch, None)
+    monkeypatch.setenv("EVE_DASHBOARD_PUBLIC_URL", "dash.example")
+    r = client.get("/callback?code=abc&state=dash-xyz")
+    assert r.headers["location"] == "https://dash.example/auth/callback?code=abc&state=dash-xyz"

@@ -269,3 +269,11 @@ def test_setup_mode_needs_key(env, monkeypatch, tmp_path):
     assert client.post("/login", data={"key": "nope"}, follow_redirects=False).status_code == 401
     r = client.post("/login", data={"key": "setup"}, follow_redirects=False)
     assert r.status_code == 303 and "login.eveonline.com" in r.headers["location"]
+
+
+def test_settings_add_scheme(monkeypatch, tmp_path):
+    monkeypatch.setenv("EVE_DASHBOARD_PUBLIC_URL", "eve-dash.example.com")
+    monkeypatch.setenv("EVE_DASHBOARD_DB", str(tmp_path / "d.db"))
+    s = DashboardSettings.from_env()
+    assert s.callback_url == "https://eve-dash.example.com/auth/callback"
+    assert s.secure_cookies
