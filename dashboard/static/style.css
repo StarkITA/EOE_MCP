@@ -168,3 +168,8 @@ td.icon img { width: 28px; height: 28px; display: block; }
   font-size: 13px; }
 .small { font-size: 12px; }
 code { background: #0b0f14; border: 1px solid var(--line); padding: 1px 5px; font-size: 12px; }
+
+/* contracts */
+table.contracts tr.detail td { border-bottom: 1px solid var(--line); padding-top: 0; }
+table.contracts tr.detail:hover td { background: transparent; }
+details summary { cursor: pointer; }

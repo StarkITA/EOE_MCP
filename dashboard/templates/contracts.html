@@ -1,0 +1,68 @@
+{% extends "base.html" %}
+{% from "_filters.html" import month_select, char_select %}
+{% block title %}Contratti · EVE Dashboard{% endblock %}
+{% block content %}
+<div class="head">
+  <div><h1>Contratti</h1><div class="sub">ISK per contratto · <b>{{ ym|month_label }}</b></div></div>
+  <form class="filters" method="get">{{ month_select(months, ym) }}{{ char_select(chars, char) }}</form>
+</div>
+
+<div class="grid g3" style="margin-bottom:18px">
+  <div class="tile"><div class="k">Entrate da contratti</div><div class="v accent">{{ cv.income|isk }} ISK</div><div class="s">{{ cv.count }} contratti con movimenti</div></div>
+  <div class="tile"><div class="k">Uscite per contratti</div><div class="v">{{ cv.expenses|isk }} ISK</div><div class="s">prezzi pagati, broker fee, tasse</div></div>
+  <div class="tile"><div class="k">Netto</div>{% set net = cv.income - cv.expenses %}<div class="v {{ 'pos' if net >= 0 else 'neg' }}">{{ net|isk }} ISK</div><div class="s">esclusi depositi e contratti tra tuoi personaggi</div></div>
+</div>
+
+<section class="panel">
+  <h2>Contratti del mese</h2>
+  <div class="table-scroll"><table class="contracts">
+    <tr><th>Data (UTC)</th><th>Personaggio</th><th>Contratto</th><th>Controparte</th><th>Oggetti</th><th class="num">Entrate</th><th class="num">Uscite</th><th class="num">Netto</th></tr>
+    {% for g in cv.contracts %}{% set c = g.contract %}
+    <tr>
+      <td class="muted">{{ g.last[:16]|replace('T', ' ') }}</td>
+      <td>{{ g.characters|join(', ') }}</td>
+      <td>
+        {% if c %}<span class="tag">{{ c.type_it }}</span> {{ c.title or ('#' ~ c.contract_id) }}<div class="muted small">{{ c.status_it }}{% if c.type == 'courier' %} · {{ c.start_location }} → {{ c.end_location }}{% endif %}</div>
+        {% elif g.contract_id %}<span class="tag">#{{ g.contract_id }}</span><div class="muted small">dettagli non più disponibili su ESI</div>
+        {% else %}<span class="muted">Movimenti senza contratto collegato</span>{% endif %}
+      </td>
+      <td>{% if c %}{{ c.counterparty }}{% if c.counterparty_own %} <span class="tag">tuo</span>{% endif %}{% else %}{{ g.counterparty or '' }}{% endif %}</td>
+      <td>
+        {% set items = g.items_given + g.items_asked %}
+        {% if items %}
+          {% for it in g.items_given[:3] %}<div>{{ '{:,}'.format(it.quantity) }} × {{ it.type_name }}</div>{% endfor %}
+          {% if g.items_given|length > 3 %}<div class="muted small">+{{ g.items_given|length - 3 }} altri</div>{% endif %}
+          {% if g.items_asked %}<div class="muted small">richiesti: {% for it in g.items_asked[:3] %}{{ '{:,}'.format(it.quantity) }} × {{ it.type_name }}{% if not loop.last %}, {% endif %}{% endfor %}{% if g.items_asked|length > 3 %} +{{ g.items_asked|length - 3 }}{% endif %}</div>{% endif %}
+        {% elif c and c.type == 'courier' %}<span class="muted small">{{ '{:,.0f}'.format(c.volume or 0) }} m³ · collaterale {{ (c.collateral or 0)|isk }}</span>
+        {% else %}<span class="muted">—</span>{% endif %}
+      </td>
+      <td class="num pos">{{ g.income|isk if g.income else '' }}</td>
+      <td class="num neg">{{ g.expenses|isk if g.expenses else '' }}</td>
+      <td class="num {{ 'pos' if g.net >= 0 else 'neg' }}">{{ g.net|isk }}</td>
+    </tr>
+    <tr class="detail"><td colspan="8">
+      <details><summary class="muted small">Dettaglio: {{ g.entries|length }} voci del journal{% if items %}, {{ items|length }} oggetti{% endif %}</summary>
+        <div class="split" style="margin-top:8px">
+          <div>
+            <table>
+              <tr><th>Data</th><th>Personaggio</th><th>Tipo</th><th class="num">Importo</th></tr>
+              {% for e in g.entries %}<tr><td class="muted">{{ e.date[:16]|replace('T', ' ') }}</td><td>{{ e.character_name }}</td><td>{{ e.ref_type|ref_type }}</td><td class="num {{ 'pos' if e.amount > 0 else 'neg' }}">{{ '{:,.2f}'.format(e.amount) }}</td></tr>{% endfor %}
+            </table>
+            {% if c %}<p class="muted small">Contratto #{{ c.contract_id }} · emesso {{ (c.date_issued or '')[:10] }}{% if c.date_completed %} · completato {{ c.date_completed[:10] }}{% endif %}{% if c.price %} · prezzo {{ c.price|isk }}{% endif %}{% if c.reward %} · ricompensa {{ c.reward|isk }}{% endif %}{% if c.buyout %} · buyout {{ c.buyout|isk }}{% endif %}</p>{% endif %}
+          </div>
+          {% if items %}
+          <div>
+            <table>
+              <tr><th></th><th>Oggetto</th><th></th><th class="num">Quantità</th><th class="num">Valore stimato</th></tr>
+              {% for it in items %}<tr><td class="icon"><img src="{{ IMAGE_SERVER }}/types/{{ it.type_id }}/icon?size=32" alt="" loading="lazy"></td><td>{{ it.type_name }}</td><td><span class="tag">{{ 'dato' if it.is_included else 'richiesto' }}</span></td><td class="num">{{ '{:,}'.format(it.quantity) }}</td><td class="num">{{ (it.quantity * it.price)|isk }}</td></tr>{% endfor %}
+            </table>
+          </div>
+          {% endif %}
+        </div>
+      </details>
+    </td></tr>
+    {% else %}<tr><td colspan="8" class="muted">Nessun movimento da contratti in questo mese.</td></tr>{% endfor %}
+  </table></div>
+  <p class="muted small">Le voci del journal sono collegate al contratto tramite ESI (context id). ESI mostra contratti e oggetti degli ultimi 30 giorni: per quelli più vecchi restano gli importi ma non i dettagli, salvo che siano già stati sincronizzati.</p>
+</section>
+{% endblock %}

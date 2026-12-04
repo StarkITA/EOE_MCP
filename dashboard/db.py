@@ -95,6 +95,44 @@ CREATE TABLE IF NOT EXISTS mining (
     PRIMARY KEY (character_id, date, solar_system_id, type_id)
 );
 
+CREATE TABLE IF NOT EXISTS contracts (
+    contract_id      INTEGER PRIMARY KEY,
+    character_id     INTEGER NOT NULL,        -- character whose list returned it
+    type             TEXT,                    -- item_exchange, auction, courier, loan
+    status           TEXT,
+    title            TEXT,
+    issuer_id        INTEGER,
+    issuer_corporation_id INTEGER,
+    assignee_id      INTEGER,
+    acceptor_id      INTEGER,
+    for_corporation  INTEGER,
+    availability     TEXT,
+    date_issued      TEXT,
+    date_accepted    TEXT,
+    date_completed   TEXT,
+    date_expired     TEXT,
+    price            REAL,
+    reward           REAL,
+    collateral       REAL,
+    buyout           REAL,
+    volume           REAL,
+    start_location_id INTEGER,
+    end_location_id  INTEGER,
+    items_fetched    INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS contract_items (
+    contract_id      INTEGER NOT NULL,
+    record_id        INTEGER NOT NULL,
+    type_id          INTEGER NOT NULL,
+    quantity         INTEGER NOT NULL,
+    is_included      INTEGER NOT NULL,        -- 1: given by issuer, 0: asked from acceptor
+    is_singleton     INTEGER,
+    PRIMARY KEY (contract_id, record_id)
+);
+
+CREATE INDEX IF NOT EXISTS journal_context ON journal(context_id_type, context_id);
+
 CREATE TABLE IF NOT EXISTS snapshots (
     character_id     INTEGER NOT NULL,
     date             TEXT NOT NULL,           -- YYYY-MM-DD, last value of the day

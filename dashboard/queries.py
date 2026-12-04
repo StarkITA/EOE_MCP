@@ -451,3 +451,91 @@ def sync_status(db: Database) -> dict[int, dict[str, dict]]:
     for r in db.query("SELECT * FROM sync_state"):
         out[r["character_id"]][r["dataset"]] = dict(r)
     return out
+
+
+# ── contracts ───────────────────────────────────────────────────
+
+CONTRACT_TYPES_IT = {"item_exchange": "Scambio oggetti", "auction": "Asta",
+                     "courier": "Corriere", "loan": "Prestito", "unknown": "Sconosciuto"}
+CONTRACT_STATUS_IT = {"outstanding": "Aperto", "in_progress": "In corso",
+                      "finished_issuer": "Completato", "finished_contractor": "Completato",
+                      "finished": "Completato", "cancelled": "Annullato", "rejected": "Rifiutato",
+                      "failed": "Fallito", "deleted": "Eliminato", "reversed": "Stornato"}
+
+
+def contract_view(db: Database, ym: str, character_id: Optional[int] = None) -> dict:
+    """ISK per contract in the month, from journal entries linked by context_id.
+
+    Same rules as the other totals: escrow/deposits and contracts between your
+    own characters are left out.
+    """
+    start, end = month_bounds(ym)
+    where = f"j.date >= ? AND j.date < ? AND {COUNTED} AND j.category = 'Contratti'"
+    params: list = [start, end]
+    if character_id:
+        where += " AND j.character_id = ?"
+        params.append(character_id)
+    entries = [dict(r) for r in db.query(
+        f"""SELECT j.*, c.name AS character_name FROM journal j
+            JOIN characters c ON c.character_id = j.character_id
+            WHERE {where} ORDER BY j.date DESC""", tuple(params))]
+
+    own = {c["character_id"] for c in characters(db)}
+    names = {}
+
+    def name(i: Optional[int]) -> str:
+        if not i:
+            return ""
+        if i not in names:
+            names[i] = db.scalar("SELECT name FROM names WHERE id = ?", (i,), f"#{i}")
+        return names[i]
+
+    groups: dict = {}
+    for e in entries:
+        key = e["context_id"] if e["context_id_type"] == "contract_id" and e["context_id"] else None
+        g = groups.setdefault(key, {"contract_id": key, "income": 0.0, "expenses": 0.0,
+                                    "entries": [], "characters": set(), "last": e["date"]})
+        g["income" if e["amount"] > 0 else "expenses"] += abs(e["amount"])
+        g["entries"].append(e)
+        g["characters"].add(e["character_name"])
+
+    out = []
+    for key, g in groups.items():
+        g["net"] = g["income"] - g["expenses"]
+        g["characters"] = sorted(g["characters"])
+        g["contract"] = None
+        g["items_given"], g["items_asked"] = [], []
+        if key is not None:
+            row = db.one("SELECT * FROM contracts WHERE contract_id = ?", (key,))
+            if row:
+                c = dict(row)
+                c["type_it"] = CONTRACT_TYPES_IT.get(c["type"] or "", c["type"] or "")
+                c["status_it"] = CONTRACT_STATUS_IT.get(c["status"] or "", c["status"] or "")
+                other = (c["acceptor_id"] or c["assignee_id"]) if c["issuer_id"] in own \
+                    else c["issuer_id"]
+                c["counterparty_id"] = other
+                c["counterparty"] = name(other)
+                c["counterparty_own"] = other in own
+                c["start_location"] = name(c["start_location_id"])
+                c["end_location"] = name(c["end_location_id"])
+                g["contract"] = c
+                for it in db.query(
+                    """SELECT ci.*, COALESCE(n.name, '#' || ci.type_id) AS type_name,
+                              COALESCE(p.average_price, p.adjusted_price, 0) AS price
+                       FROM contract_items ci LEFT JOIN names n ON n.id = ci.type_id
+                       LEFT JOIN prices p ON p.type_id = ci.type_id
+                       WHERE ci.contract_id = ? ORDER BY ci.quantity * price DESC""", (key,)):
+                    (g["items_given"] if it["is_included"] else g["items_asked"]).append(dict(it))
+        if g["contract"] is None and g["entries"]:
+            # No contract details (older than ESI's window): show the other party.
+            e = g["entries"][0]
+            other = e["second_party_id"] if e["first_party_id"] in own else e["first_party_id"]
+            g["counterparty"] = name(other)
+        out.append(g)
+    out.sort(key=lambda g: g["last"], reverse=True)
+    return {
+        "contracts": out,
+        "income": sum(g["income"] for g in out),
+        "expenses": sum(g["expenses"] for g in out),
+        "count": sum(1 for g in out if g["contract_id"] is not None),
+    }

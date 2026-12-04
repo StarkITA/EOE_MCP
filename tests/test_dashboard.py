@@ -23,6 +23,7 @@ MAIN, ALT, STRANGER = 9001, 9002, 9999
 NOW = datetime.now(timezone.utc)
 MONTH = NOW.strftime("%Y-%m")
 SCOPES = [
+    "esi-contracts.read_character_contracts.v1",
     "esi-wallet.read_character_wallet.v1", "esi-assets.read_assets.v1",
     "esi-markets.read_character_orders.v1", "esi-industry.read_character_mining.v1",
     "esi-universe.read_structures.v1",
@@ -46,6 +47,14 @@ JOURNAL = {
         {"id": 4, "date": ts(2), "ref_type": "market_escrow", "amount": 50_000_000.0},
         {"id": 5, "date": ts(3), "ref_type": "player_donation", "amount": -20_000_000.0,
          "first_party_id": MAIN, "second_party_id": ALT},
+        {"id": 6, "date": ts(4), "ref_type": "contract_price", "amount": 75_000_000.0,
+         "first_party_id": 2112000001, "second_party_id": MAIN,
+         "context_id": 555, "context_id_type": "contract_id"},
+        {"id": 7, "date": ts(4), "ref_type": "contract_brokers_fee", "amount": -1_000_000.0,
+         "first_party_id": MAIN, "second_party_id": 1000132,
+         "context_id": 555, "context_id_type": "contract_id"},
+        {"id": 8, "date": ts(4), "ref_type": "contract_deposit", "amount": -5_000_000.0,
+         "context_id": 556, "context_id_type": "contract_id"},
     ],
     ALT: [
         {"id": 11, "date": ts(3), "ref_type": "player_donation", "amount": 20_000_000.0,
@@ -78,6 +87,9 @@ class FakeClient(ESIClient):
             return [], exp
         if path.endswith("/orders/"):
             return [], exp
+        if path.endswith("/contracts/555/items/"):
+            return [{"record_id": 1, "type_id": 34, "quantity": 2_000_000, "is_included": True},
+                    {"record_id": 2, "type_id": 1230, "quantity": 10, "is_included": False}], exp
         if path.startswith("/universe/structures/"):
             raise ESIError(403, "Forbidden")
         if path.startswith("/characters/") and path.count("/") == 3:
@@ -95,6 +107,13 @@ class FakeClient(ESIClient):
                          "location_type": "station", "location_flag": "Hangar",
                          "quantity": 1_000_000, "is_singleton": False}], {}
             return [], {}
+        if path.endswith("/contracts/"):
+            if cid == MAIN:
+                return [{"contract_id": 555, "type": "item_exchange", "status": "finished",
+                         "title": "Trit sale", "issuer_id": MAIN, "acceptor_id": 2112000001,
+                         "assignee_id": 0, "date_issued": ts(6), "date_completed": ts(4),
+                         "price": 75_000_000.0, "for_corporation": False}], {}
+            return [], {}
         if path.endswith("/mining/"):
             if cid == ALT:
                 return [{"date": NOW.strftime("%Y-%m-%d"), "solar_system_id": 30000142,
@@ -106,7 +125,8 @@ class FakeClient(ESIClient):
         assert path == "/universe/names/"
         known = {34: ("Tritanium", "inventory_type"), 1230: ("Veldspar", "inventory_type"),
                  60003760: ("Jita IV - Moon 4 - Caldari Navy Assembly Plant", "station"),
-                 30000142: ("Jita", "solar_system"), 98000001: ("Test Corp", "corporation")}
+                 30000142: ("Jita", "solar_system"), 98000001: ("Test Corp", "corporation"),
+                 2112000001: ("Buyer Person", "character")}
         return [{"id": i, "name": known[i][0], "category": known[i][1]}
                 for i in json_data if i in known]
 
@@ -136,16 +156,25 @@ def test_sync_and_income_rules(env):
     syncer.run_once()
 
     assert {r["name"] for r in db.query("SELECT name FROM characters")} == {"Main Pilot", "Alt Pilot"}
-    assert db.scalar("SELECT COUNT(*) FROM journal") == 7
+    assert db.scalar("SELECT COUNT(*) FROM journal") == 10
     assert db.scalar("SELECT name FROM names WHERE id = 34") == "Tritanium"
 
     ov = queries.overview(db, MONTH)
     # bounty 30M + 10M, market sale 100M, mining 100k * 20 = 2M.
     # Escrow refund and the MAIN -> ALT donation are not income.
-    assert ov["total"].total == pytest.approx(142_000_000)
+    assert ov["total"].total == pytest.approx(217_000_000)
     assert {s.key: s.value for s in ov["by_source"]} == pytest.approx(
-        {"Ratting": 40e6, "Mercato": 100e6, "Mining": 2e6})
-    assert ov["expenses"] == pytest.approx(4_000_000)  # tax only, donation is internal
+        {"Ratting": 40e6, "Mercato": 100e6, "Mining": 2e6, "Contratti": 75e6})
+    # tax + contract broker fee; donation is internal, contract deposit is neutral
+    assert ov["expenses"] == pytest.approx(5_000_000)
+
+    cv = queries.contract_view(db, MONTH)
+    assert cv["count"] == 1 and cv["income"] == pytest.approx(75e6)
+    g = cv["contracts"][0]
+    assert g["contract_id"] == 555 and g["net"] == pytest.approx(74e6)
+    assert g["contract"]["counterparty"] == "Buyer Person"
+    assert [i["type_name"] for i in g["items_given"]] == ["Tritanium"]
+    assert [i["type_name"] for i in g["items_asked"]] == ["Veldspar"]
     assert ov["best_hour"].category == "Mercato"
 
     wealth = queries.wealth_now(db)
@@ -221,7 +250,7 @@ def sso(client, exchanged, token, start="/login"):
 
 def test_pages_require_login(web):
     client, _ = web
-    for path in ("/", "/finanze", "/mercato", "/asset", "/personaggi"):
+    for path in ("/", "/finanze", "/mercato", "/contratti", "/asset", "/personaggi"):
         r = client.get(path, follow_redirects=False)
         assert r.status_code == 303 and r.headers["location"] == "/login"
 
@@ -238,10 +267,12 @@ def test_login_pages_and_add_character(web, env):
     r = sso(client, exchanged, make_token(MAIN, "Main Pilot"))
     assert r.status_code == 303 and r.headers["location"] == "/"
     for path in ("/", "/?tab=Ratting", "/finanze", f"/finanze?cat=Mercato&char={MAIN}",
-                 "/mercato", "/asset?q=trit", "/personaggi"):
+                 "/mercato", "/contratti", "/asset?q=trit", "/personaggi"):
         page = client.get(path)
         assert page.status_code == 200, path
-    assert "142.00 M ISK" in client.get("/").text
+    assert "217.00 M ISK" in client.get("/").text
+    page = client.get("/contratti").text
+    assert "Trit sale" in page and "Buyer Person" in page and "Tritanium" in page
     assert "Tritanium" in client.get("/asset?q=trit").text
 
     r = sso(client, exchanged, make_token(STRANGER, "New Alt"), start="/personaggi/aggiungi")

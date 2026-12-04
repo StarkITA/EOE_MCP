@@ -99,3 +99,19 @@ def structure(client: ESIClient, structure_id: int) -> Fetched:
     Scope: esi-universe.read_structures.v1
     """
     return _get(client, f"/universe/structures/{structure_id}/")
+
+
+def contracts(client: ESIClient) -> Fetched:
+    """Contracts issued by or to the character (last ~30 days), all pages.
+
+    Scope: esi-contracts.read_character_contracts.v1
+    """
+    return _get_all(client, f"/characters/{client.character_id}/contracts/")
+
+
+def contract_items(client: ESIClient, contract_id: int) -> Fetched:
+    """Items of an item exchange or auction contract.
+
+    Scope: esi-contracts.read_character_contracts.v1
+    """
+    return _get(client, f"/characters/{client.character_id}/contracts/{contract_id}/items/")

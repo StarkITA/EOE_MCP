@@ -29,7 +29,7 @@
   <table>
     <tr><th>Categoria</th><th class="num">Entrate</th><th class="num">Uscite</th><th class="num">Netto</th><th class="num">Voci</th></tr>
     {% for r in cats %}
-    <tr><td><span class="sw" style="background:{{ color_for(r.category) }}"></span> <a href="?month={{ ym }}&cat={{ r.category }}{% if char %}&char={{ char }}{% endif %}">{{ r.category }}</a></td>
+    <tr><td><span class="sw" style="background:{{ color_for(r.category) }}"></span> <a href="?month={{ ym }}&cat={{ r.category }}{% if char %}&char={{ char }}{% endif %}">{{ r.category }}</a>{% if r.category == 'Contratti' %} · <a class="small" href="/contratti?month={{ ym }}{% if char %}&char={{ char }}{% endif %}">dettaglio per contratto</a>{% endif %}</td>
       <td class="num">{{ r.income|isk }}</td><td class="num">{{ r.expenses|isk }}</td>
       <td class="num {{ 'pos' if r.net >= 0 else 'neg' }}">{{ r.net|isk }}</td><td class="num muted">{{ r.n or '' }}</td></tr>
     {% else %}<tr><td colspan="5" class="muted">Nessun movimento in questo mese.</td></tr>{% endfor %}
