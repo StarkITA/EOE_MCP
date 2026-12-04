@@ -502,27 +502,39 @@ character is linked at all, the first login needs `EVE_DASHBOARD_SETUP_KEY`
 
 ### Setup
 
-1. On [developers.eveonline.com](https://developers.eveonline.com/), open your
-   application and **add a second callback URL**:
-   `https://<dashboard-domain>/auth/callback` (keep the MCP one).
-2. Add the scope `esi-industry.read_character_mining.v1` to the application
-   and to `data/config.yaml` (it's in `config.example.yaml`). Characters log in
-   again once to grant it; until then the mining tab stays empty and Personaggi
+1. Add the scope `esi-industry.read_character_mining.v1` to your application
+   on [developers.eveonline.com](https://developers.eveonline.com/) and to
+   `data/config.yaml` (it's in `config.example.yaml`). Characters log in again
+   once to grant it; until then the mining tab stays empty and Personaggi
    shows the missing scope.
-3. In `.env`: `EVE_DASHBOARD_PUBLIC_URL=https://<dashboard-domain>`.
-4. `docker compose up -d --build` starts both services; point the dashboard
-   domain on your proxy at `http://127.0.0.1:8001/`.
+2. In `.env`: `EVE_DASHBOARD_PUBLIC_URL=https://<dashboard-domain>`. Optionally
+   choose the published ports with `EVE_MCP_PUBLISH_PORT` /
+   `EVE_DASHBOARD_PUBLISH_PORT` (and `EVE_MCP_BIND` / `EVE_DASHBOARD_BIND`).
+3. `docker compose up -d --build` starts both services; point the dashboard
+   domain on your proxy at `http://127.0.0.1:<EVE_DASHBOARD_PUBLISH_PORT>/`.
+
+**SSO callback.** No new callback URL is needed: the dashboard sends EVE the
+MCP's `callback_url` from `config.yaml`, with a state starting `dash-`. The MCP
+forwards such callbacks (code and state, nothing else) to
+`<EVE_DASHBOARD_PUBLIC_URL>/auth/callback`, where the dashboard checks the
+state, exchanges the code with its own PKCE verifier and sets its session.
+Logging in to the dashboard therefore needs the MCP container running. To avoid
+that, set `EVE_DASHBOARD_OWN_CALLBACK=1` and register
+`https://<dashboard-domain>/auth/callback` as a second callback on the EVE app.
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `EVE_DASHBOARD_PUBLIC_URL` | — | Public URL; callback is `<url>/auth/callback` |
+| `EVE_DASHBOARD_PUBLIC_URL` | — | Public URL (read by both services) |
+| `EVE_DASHBOARD_OWN_CALLBACK` | `0` | `1`: EVE redirects straight to `<url>/auth/callback` |
 | `EVE_DASHBOARD_CALLBACK_PATH` | `/auth/callback` | Change if your proxy rewrites paths |
 | `EVE_DASHBOARD_SETUP_KEY` | `EVE_MCP_LOGIN_KEY` | First login when no character is linked |
 | `EVE_DASHBOARD_SECRET` | generated in `data/dashboard_secret` | Session signing key |
 | `EVE_DASHBOARD_DB` | `dashboard.db` | SQLite file (relative to `/data`) |
 | `EVE_DASHBOARD_SYNC_INTERVAL` | `60` | Seconds between sync checks |
 | `EVE_DASHBOARD_SYNC` | `1` | `0` disables the background sync |
-| `EVE_DASHBOARD_HOST` / `_PORT` | `0.0.0.0` / `8001` in Docker | Listen address |
+| `EVE_DASHBOARD_HOST` / `_PORT` | `0.0.0.0` / `8001` in Docker | Listen address inside the container |
+| `EVE_DASHBOARD_BIND` / `_PUBLISH_PORT` | `127.0.0.1` / `8001` | Host address/port in docker-compose |
+| `EVE_MCP_BIND` / `EVE_MCP_PUBLISH_PORT` | `127.0.0.1` / `8000` | Same for the MCP service |
 
 Unlinking a character on Personaggi removes its token from `tokens.json`, so
 it disappears from the MCP too; its history stays in the database.

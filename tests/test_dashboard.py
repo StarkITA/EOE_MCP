@@ -122,7 +122,8 @@ def env(tmp_path):
     store = TokenStore(str(tokens_path))
     store.save_token(make_token(MAIN, "Main Pilot"))
     store.save_token(make_token(ALT, "Alt Pilot"))
-    config = AppConfig(eve_sso=SSOConfig(client_id="cid", scopes=SCOPES),
+    config = AppConfig(eve_sso=SSOConfig(client_id="cid", scopes=SCOPES,
+                                         callback_url="https://mcp.example/callback"),
                        token_storage=TokenStorageConfig(path=str(tokens_path)))
     db = Database(tmp_path / "dashboard.db")
     syncer = Syncer(db, lambda: config, client_factory=FakeClient)
@@ -183,10 +184,11 @@ def test_missing_scope_is_reported(env, tmp_path):
 
 # ── web app ─────────────────────────────────────────────────────
 
-@pytest.fixture
-def web(env, monkeypatch):
+@pytest.fixture(params=[False, True], ids=["mcp-callback", "own-callback"])
+def web(env, monkeypatch, request):
     settings = DashboardSettings(public_url="https://dash.example", db_path=str(env["tmp"] / "x.db"),
-                                 secret="s" * 32, sync_enabled=False, setup_key="setup")
+                                 secret="s" * 32, sync_enabled=False, setup_key="setup",
+                                 own_callback=request.param)
     app = create_app(settings, load_config=lambda: env["config"], db=env["db"],
                      syncer=env["syncer"])
     env["syncer"].run_once()
@@ -201,6 +203,8 @@ def web(env, monkeypatch):
 
     monkeypatch.setattr(EVEAuth, "_exchange_code", fake_exchange)
     client = TestClient(app, base_url="https://dash.example")
+    client.expected_redirect = ("https://dash.example/auth/callback" if request.param
+                                else "https://mcp.example/callback")
     return client, exchanged
 
 
@@ -208,7 +212,8 @@ def sso(client, exchanged, token, start="/login"):
     r = client.post(start, follow_redirects=False)
     assert r.status_code == 303, r.text
     q = parse_qs(urlparse(r.headers["location"]).query)
-    assert q["redirect_uri"] == ["https://dash.example/auth/callback"]
+    assert q["redirect_uri"] == [client.expected_redirect]
+    assert q["state"][0].startswith("dash-")
     code = f"code-{token.character_id}"
     exchanged[code] = token
     return client.get(f"/auth/callback?code={code}&state={q['state'][0]}", follow_redirects=False)

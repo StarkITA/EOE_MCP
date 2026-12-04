@@ -105,10 +105,21 @@ def create_app(
     db = db or Database(settings.db_path)
 
     def dashboard_config() -> AppConfig:
-        """config.yaml as the MCP reads it, with the dashboard's own callback URL."""
+        """config.yaml as the MCP reads it; with own_callback, the dashboard's callback URL.
+
+        By default the MCP's callback (config.yaml) is reused: the MCP forwards
+        logins whose state starts with "dash-" to this app's callback route.
+        """
         config = load_config().model_copy(deep=True)
-        config.eve_sso.callback_url = settings.callback_url
+        if settings.own_callback:
+            config.eve_sso.callback_url = settings.callback_url
         return config
+
+    def sso_callback_url() -> str:
+        try:
+            return dashboard_config().eve_sso.callback_url
+        except ValueError:
+            return settings.callback_url
 
     syncer = syncer or Syncer(db, load_config, interval=settings.sync_interval)
     sessions = Sessions(settings.secret, settings.session_days * 86400)
@@ -168,7 +179,7 @@ def create_app(
             return HTMLResponse(env.get_template("error.html").render(
                 title="EVE SSO non configurato", message=str(e)), status_code=500)
         auth = EVEAuth(config)
-        state = secrets.token_urlsafe(32)
+        state = f"dash-{secrets.token_urlsafe(32)}"  # "dash-" lets the MCP forward it
         url, verifier = auth.authorization_url(state)
         pending.add(verifier, mode, state)
         return RedirectResponse(url, status_code=303)
@@ -204,7 +215,8 @@ def create_app(
             else:
                 return sso_redirect("login")
         return render(request, "login.html", http_status=401 if error else 200,
-                      setup=setup, error=error, callback_url=settings.callback_url)
+                      setup=setup, error=error, callback_url=sso_callback_url(),
+                      via_mcp=not settings.own_callback)
 
     async def callback(request: Request) -> Response:
         params = request.query_params
@@ -402,8 +414,14 @@ def main() -> None:
     if not settings.public_url:
         print("WARNING: EVE_DASHBOARD_PUBLIC_URL is not set; SSO callback will be "
               f"{settings.callback_url}", file=sys.stderr)
-    print(f"EVE dashboard on {settings.host}:{settings.port}, SSO callback "
-          f"{settings.callback_url} (register it on developers.eveonline.com)", file=sys.stderr)
+    if settings.own_callback:
+        print(f"EVE dashboard on {settings.host}:{settings.port}, SSO callback "
+              f"{settings.callback_url} (register it on developers.eveonline.com)",
+              file=sys.stderr)
+    else:
+        print(f"EVE dashboard on {settings.host}:{settings.port}, SSO via the MCP callback "
+              "(config.yaml callback_url); the MCP forwards logins to "
+              f"{settings.callback_url}", file=sys.stderr)
     uvicorn.run(create_app(settings), host=settings.host, port=settings.port,
                 proxy_headers=True, forwarded_allow_ips="*")
 

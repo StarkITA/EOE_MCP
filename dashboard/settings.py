@@ -26,6 +26,10 @@ class DashboardSettings:
     sync_interval: int = 60               # seconds between scheduler ticks
     sync_enabled: bool = True
     session_days: int = 30
+    # False: reuse the MCP's callback (callback_url in config.yaml); the MCP
+    # forwards dashboard logins here. True: EVE redirects straight to
+    # <public_url><callback_path>, which must be registered on the EVE app.
+    own_callback: bool = False
 
     @property
     def callback_url(self) -> str:
@@ -48,6 +52,7 @@ class DashboardSettings:
             sync_interval=int(_env("EVE_DASHBOARD_SYNC_INTERVAL", "60")),
             sync_enabled=_env("EVE_DASHBOARD_SYNC", "1").lower() not in ("0", "false", "no"),
             session_days=int(_env("EVE_DASHBOARD_SESSION_DAYS", "30")),
+            own_callback=_env("EVE_DASHBOARD_OWN_CALLBACK", "0").lower() in ("1", "true", "yes"),
         )
         s.secret = _env("EVE_DASHBOARD_SECRET") or _load_or_create_secret(
             Path(s.db_path).with_name("dashboard_secret"))

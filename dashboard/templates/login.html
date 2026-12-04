@@ -16,7 +16,7 @@
       {% if setup %}<input type="password" name="key" placeholder="Chiave di setup" autocomplete="current-password" required>{% endif %}
       <button class="sso" type="submit">Accedi con EVE Online</button>
     </form>
-    <p class="small">Callback SSO di questa dashboard: <code>{{ callback_url }}</code></p>
+    <p class="small">Callback SSO: <code>{{ callback_url }}</code>{% if via_mcp %} (quella del server MCP, che rimanda qui){% endif %}</p>
   </div>
 </div>
 </body></html>
