@@ -1,0 +1,99 @@
+{% extends "base.html" %}
+{% block title %}{{ project.name }} · Industria{% endblock %}
+{% block content %}
+<div class="head"><div><h1>{{ project.name }}</h1><div class="sub"><a href="/industria/progetti">‹ Progetti</a></div></div>
+  <form method="post" action="/industria/progetti/{{ project.id }}/elimina" onsubmit="return confirm('Eliminare il progetto?')"><button class="danger" type="submit">Elimina progetto</button></form>
+</div>
+{% include "_industry_tabs.html" %}
+{% if error %}<div class="notice err">{{ error }}</div>{% endif %}
+
+<div class="split">
+  <section class="panel">
+    <h2>Cosa costruire</h2>
+    <table>
+      <tr><th></th><th>Prodotto</th><th class="num">Quantità</th><th></th></tr>
+      {% for it in project["items"] %}
+      <tr><td class="icon"><img src="{{ IMAGE_SERVER }}/types/{{ it.type_id }}/icon?size=32" alt="" loading="lazy"></td><td>{{ it.name or ('#' ~ it.type_id) }}</td><td class="num">{{ '{:,}'.format(it.quantity) }}</td>
+        <td class="num"><form method="post" action="/industria/progetti/{{ project.id }}/oggetti/{{ it.id }}/rimuovi"><button class="ghost" type="submit">Togli</button></form></td></tr>
+      {% else %}<tr><td colspan="4" class="muted">Aggiungi un prodotto qui sotto.</td></tr>{% endfor %}
+    </table>
+    <form method="post" action="/industria/progetti/{{ project.id }}/oggetti" class="inline">
+      <input type="text" name="item" placeholder="Nome esatto, es. Ishtar o Capital Armor Plates" required style="flex:1">
+      <input type="text" name="quantity" value="1" size="6" aria-label="Quantità">
+      <button type="submit">Aggiungi</button>
+    </form>
+  </section>
+  <section class="panel">
+    <h2>Impostazioni</h2>
+    <form method="post" action="/industria/progetti/{{ project.id }}" class="stack">
+      <label>Nome <input type="text" name="name" value="{{ project.name }}"></label>
+      <label>Struttura per manufacture
+        <select name="manufacturing_facility"><option value="">— nessuna (stazione NPC, senza bonus) —</option>
+          {% for f in facilities %}<option {{ 'selected' if project.manufacturing_facility and f.name|lower == project.manufacturing_facility|lower }}>{{ f.name }}</option>{% endfor %}</select></label>
+      <label>Struttura per reazioni
+        <select name="reaction_facility"><option value="">— nessuna —</option>
+          {% for f in facilities %}<option {{ 'selected' if project.reaction_facility and f.name|lower == project.reaction_facility|lower }}>{{ f.name }}</option>{% endfor %}</select></label>
+      <label class="check"><input type="checkbox" name="build_components" value="1" {{ 'checked' if project.build_components }}> Costruisci anche i componenti</label>
+      <label class="check"><input type="checkbox" name="build_reactions" value="1" {{ 'checked' if project.build_reactions }}> Costruisci anche le reazioni</label>
+      <button type="submit">Salva</button>
+    </form>
+  </section>
+</div>
+
+{% if plan and project["items"] %}
+{% if plan.needs_manufacturing_facility %}<div class="notice">Nessuna struttura per manufacture: calcolo come stazione NPC, senza bonus e senza costo del job.</div>{% endif %}
+{% if plan.needs_reaction_facility %}<div class="notice">Ci sono reazioni ma nessuna struttura per reazioni: niente bonus e niente costo del job per quelle.</div>{% endif %}
+<div class="grid g4" style="margin-bottom:18px">
+  <div class="tile"><div class="k">Blueprint necessari</div><div class="v">{{ plan.blueprints|length }}</div><div class="s">{{ plan.jobs|length }} job</div></div>
+  <div class="tile"><div class="k">BPO mancanti</div><div class="v {{ 'neg' if plan.missing_bpo else 'pos' }}">{{ plan.missing_bpo }}</div><div class="s">esclusi T2/T3 (si fanno da invenzione)</div></div>
+  <div class="tile"><div class="k">Materiali di base</div><div class="v">{{ plan.raw_value|isk }} ISK</div><div class="s">prezzo medio CCP</div></div>
+  <div class="tile"><div class="k">Costo dei job</div><div class="v">{{ plan.job_cost|isk }} ISK</div><div class="s">indice di costo + tasse + SCC</div></div>
+</div>
+
+<section class="panel">
+  <h2>Blueprint</h2>
+  <div class="table-scroll"><table>
+    <tr><th>Stato</th><th>Blueprint</th><th>Attività</th><th class="num">Run</th><th>BPO posseduti</th><th>BPC posseduti</th></tr>
+    {% for b in plan.blueprints %}
+    <tr>
+      <td><span class="status-pill {{ b.status }}">{{ b.label }}</span></td>
+      <td>{{ b.name }}</td>
+      <td class="muted">{{ 'Reazione' if b.activity == 'reaction' else 'Manufacture' }}</td>
+      <td class="num">{{ '{:,}'.format(b.runs) }}</td>
+      <td class="small">{% for o in b.bpos[:3] %}<div>ME {{ o.me }} / TE {{ o.te }} · {{ o.character_name }}{% if o.location %} · <span class="muted">{{ o.location }}</span>{% endif %}</div>{% else %}<span class="muted">—</span>{% endfor %}{% if b.bpos|length > 3 %}<div class="muted">+{{ b.bpos|length - 3 }}</div>{% endif %}</td>
+      <td class="small">{% if b.bpcs %}{{ b.bpcs|length }} BPC, {{ b.bpc_runs }} run · migliore ME {{ b.bpcs[0].me }}/TE {{ b.bpcs[0].te }}{% else %}<span class="muted">—</span>{% endif %}</td>
+    </tr>
+    {% endfor %}
+  </table></div>
+</section>
+
+<section class="panel">
+  <h2>Job</h2>
+  <div class="table-scroll"><table>
+    <tr><th>Prodotto</th><th>Attività</th><th class="num">Run</th><th class="num">Unità</th><th>ME/TE usati</th><th>Struttura</th><th>Tassa</th><th class="num">Costo job</th><th class="num">Tempo</th></tr>
+    {% for j in plan.jobs %}{% set r = j.result %}{% set jc = r.get('job_cost') %}
+    <tr>
+      <td>{{ '· ' * j.depth }}{{ r.product.name }}</td>
+      <td class="muted">{{ 'Reazione' if j.activity == 'reaction' else 'Manufacture' }}</td>
+      <td class="num">{{ '{:,}'.format(j.runs) }}</td>
+      <td class="num">{{ '{:,}'.format(r.product.quantity) }}<div class="muted small">servono {{ '{:,}'.format(j.quantity_needed) }}</div></td>
+      <td class="small">{{ j.me }} / {{ j.te }}<div class="muted">{{ j.me_source }}</div></td>
+      <td class="small">{{ r.facility_name or 'NPC' }}{% if r.modifiers.rigs_applied %}<div class="muted">{{ r.modifiers.rigs_applied|map(attribute='name')|join(', ') }}</div>{% endif %}</td>
+      <td class="small">{% if jc %}{{ tax_labels_it.get(jc.facility_tax_kind, jc.facility_tax_kind) }} {{ jc.facility_tax_rate_pct }}%{% else %}<span class="muted">—</span>{% endif %}</td>
+      <td class="num">{{ jc.total|isk if jc else '—' }}</td>
+      <td class="num">{{ r.time }}</td>
+    </tr>
+    {% endfor %}
+  </table></div>
+  <p class="muted small">Skill ipotizzate a livello 5. Indici di costo da ESI (aggiornati ogni ora), EIV dai prezzi adjusted CCP. Le quantità sono aggregate su tutto l'albero.</p>
+</section>
+
+<section class="panel">
+  <h2>Materiali da comprare</h2>
+  <div class="table-scroll"><table>
+    <tr><th></th><th>Materiale</th><th class="num">Quantità</th><th class="num">Valore stimato</th></tr>
+    {% for m in plan.raw %}<tr><td class="icon"><img src="{{ IMAGE_SERVER }}/types/{{ m.type_id }}/icon?size=32" alt="" loading="lazy"></td><td>{{ m.name }}</td><td class="num">{{ '{:,}'.format(m.quantity) }}</td><td class="num">{{ m.value|isk }}</td></tr>{% endfor %}
+  </table></div>
+</section>
+{% endif %}
+{% endblock %}

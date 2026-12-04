@@ -103,6 +103,27 @@ class RigProfile(BaseModel):
     activity: str = "manufacturing"
 
 
+# Kinds of facility tax a structure owner can set separately. Missing kinds
+# fall back to ``FacilityProfile.tax_rate``.
+TAX_KINDS = ("manufacturing", "capital_manufacturing", "supercapital_manufacturing", "reaction")
+
+# Ship groups built under the capital / supercapital manufacturing tax
+# (a split of SHIP_GROUPS_BY_SIZE["capital"]).
+SUPERCAPITAL_SHIP_GROUPS = {"Supercarrier", "Titan"}
+CAPITAL_SHIP_GROUPS = SHIP_GROUPS_BY_SIZE["capital"] - SUPERCAPITAL_SHIP_GROUPS
+
+
+def tax_kind(activity: str, product_group: Optional[str]) -> str:
+    """Which facility tax applies to a job (see TAX_KINDS)."""
+    if activity == "reaction":
+        return "reaction"
+    if product_group in SUPERCAPITAL_SHIP_GROUPS:
+        return "supercapital_manufacturing"
+    if product_group in CAPITAL_SHIP_GROUPS:
+        return "capital_manufacturing"
+    return "manufacturing"
+
+
 class FacilityProfile(BaseModel):
     """An industry facility saved by the user."""
     name: str
@@ -111,6 +132,8 @@ class FacilityProfile(BaseModel):
     solar_system_name: Optional[str] = None
     security_status: float = 1.0
     tax_rate: float = Field(0.25, description="Facility tax in percent (NPC stations: 0.25)")
+    # Per-kind taxes in percent (keys from TAX_KINDS); missing kinds use tax_rate.
+    tax_rates: dict[str, float] = Field(default_factory=dict)
     rigs: list[RigProfile] = Field(default_factory=list)
     structure_id: Optional[int] = None
     notes: Optional[str] = None
@@ -118,6 +141,11 @@ class FacilityProfile(BaseModel):
     @property
     def security_class(self) -> str:
         return security_class(self.security_status, self.solar_system_id)
+
+    def tax_for(self, kind: str) -> float:
+        """Facility tax in percent for a tax kind (falls back to tax_rate)."""
+        value = self.tax_rates.get(kind)
+        return self.tax_rate if value is None else value
 
 
 class FacilityStore:

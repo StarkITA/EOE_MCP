@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+{% from "_filters.html" import char_select %}
+{% block title %}Blueprint · Industria{% endblock %}
+{% block content %}
+<div class="head"><div><h1>Industria</h1><div class="sub">Blueprint dei tuoi personaggi ({{ total }})</div></div>
+  <form class="filters" method="get">
+    {{ char_select(chars, char) }}
+    <select name="kind"><option value="">BPO e BPC</option><option value="bpo" {{ 'selected' if kind == 'bpo' }}>Solo BPO</option><option value="bpc" {{ 'selected' if kind == 'bpc' }}>Solo BPC</option></select>
+    <input type="search" name="q" value="{{ q }}" placeholder="Cerca…">
+    <button type="submit">Filtra</button>
+  </form>
+</div>
+{% include "_industry_tabs.html" %}
+<section class="panel">
+  <div class="table-scroll"><table>
+    <tr><th></th><th>Blueprint</th><th>Tipo</th><th class="num">ME</th><th class="num">TE</th><th class="num">Run</th><th>Personaggio</th><th>Luogo</th></tr>
+    {% for r in rows %}{% set b = r.b %}
+    <tr><td class="icon"><img src="{{ IMAGE_SERVER }}/types/{{ b.type_id }}/bp{{ 'c' if not b.is_original }}?size=32" alt="" loading="lazy"></td>
+      <td>{{ r.name }}</td><td><span class="tag">{{ 'BPO' if b.is_original else 'BPC' }}</span></td>
+      <td class="num">{{ b.me }}</td><td class="num">{{ b.te }}</td><td class="num">{{ '∞' if b.runs < 0 else b.runs }}</td>
+      <td>{{ b.character_name }}</td><td class="muted">{{ b.location }}</td></tr>
+    {% else %}<tr><td colspan="8" class="muted">Nessun blueprint sincronizzato (serve lo scope esi-characters.read_blueprints.v1).</td></tr>{% endfor %}
+  </table></div>
+</section>
+{% endblock %}

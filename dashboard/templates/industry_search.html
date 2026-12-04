@@ -1,0 +1,32 @@
+{% extends "base.html" %}
+{% block title %}Cerca strutture · Industria{% endblock %}
+{% block content %}
+<div class="head"><div><h1>Industria</h1><div class="sub">Strutture visibili ai tuoi personaggi{% if result %} in <b>{{ result.system.name }}</b> ({{ '%.1f'|format(result.system.security_status) }}){% endif %}</div></div>
+  <form class="filters" method="get" action="/industria/strutture/cerca">
+    <input type="text" name="system" value="{{ system }}" placeholder="Sistema solare" required>
+    <button type="submit">Cerca</button>
+  </form>
+</div>
+{% include "_industry_tabs.html" %}
+{% if error %}<div class="notice err">{{ error }}</div>{% endif %}
+{% if result %}
+{% for w in result.warnings %}<div class="notice small">{{ w }}</div>{% endfor %}
+<section class="panel">
+  <h2>Strutture trovate ({{ result.structures|length }})</h2>
+  <table>
+    <tr><th>Nome</th><th>Tipo</th><th>Proprietario</th><th>Servizi attivi</th><th></th></tr>
+    {% for s in result.structures %}
+    <tr>
+      <td>{{ s.name or ('#' ~ s.id) }}</td>
+      <td>{{ (s.structure_type or 'senza bonus industriali')|capitalize }}</td>
+      <td class="muted">{{ s.owner }}</td>
+      <td class="muted small">{{ s.services|join(', ') }}</td>
+      <td class="num">{% if s.id in saved %}<a class="btn" href="/industria/strutture/modifica?name={{ saved[s.id]|urlencode }}">Già salvata: modifica</a>
+        {% else %}<a class="btn" href="/industria/strutture/modifica?{{ {'sname': s.name or '', 'structure_id': s.id, 'type_id': s.type_id or '', 'system_id': result.system.id, 'system_name': result.system.name, 'npc': '1' if s.structure_type == 'npc_station' else ''}|urlencode }}">Configura</a>{% endif %}</td>
+    </tr>
+    {% else %}<tr><td colspan="5" class="muted">Nessuna struttura visibile. Servono accesso di attracco o gli scope di ricerca strutture.</td></tr>{% endfor %}
+  </table>
+  <p class="muted small">Le strutture dei giocatori si vedono solo se un tuo personaggio può attraccare (ricerca per nome, job industriali, strutture della corporazione).</p>
+</section>
+{% endif %}
+{% endblock %}

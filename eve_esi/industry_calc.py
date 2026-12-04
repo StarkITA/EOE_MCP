@@ -27,6 +27,7 @@ from eve_esi.facilities import (
     RigProfile,
     guess_rig_bonuses,
     rig_family,
+    tax_kind,
 )
 from eve_esi.sde import SDE
 
@@ -215,6 +216,16 @@ def resolve_facility_bonuses(
     return b
 
 
+def facility_tax(
+    sde: SDE, facility: Optional[FacilityProfile], product_type_id: int, activity: str
+) -> tuple[str, float]:
+    """(tax kind, rate as a fraction) for a job; NPC station tax without a facility."""
+    kind = tax_kind(activity, sde.group_name(product_type_id))
+    if facility is None:
+        return kind, NPC_STATION_TAX
+    return kind, facility.tax_for(kind) / 100
+
+
 def _format_duration(seconds: float) -> str:
     s = int(round(seconds))
     d, s = divmod(s, 86400)
@@ -305,7 +316,7 @@ def calculate_job(
     }
 
     if adjusted_prices is not None and cost_index is not None:
-        tax_rate = (facility.tax_rate / 100) if facility else NPC_STATION_TAX
+        kind, tax_rate = facility_tax(sde, facility, product_id, activity)
         gross = eiv * cost_index * bonuses.cost_multiplier
         tax = eiv * tax_rate
         scc = eiv * SCC_SURCHARGE
@@ -316,7 +327,8 @@ def calculate_job(
             "structure_cost_multiplier": round(bonuses.cost_multiplier, 6),
             "gross_cost": round(gross, 2),
             "facility_tax": round(tax, 2),
-            "facility_tax_rate_pct": tax_rate * 100,
+            "facility_tax_rate_pct": round(tax_rate * 100, 6),
+            "facility_tax_kind": kind,
             "scc_surcharge": round(scc, 2),
             "alpha_clone_tax": round(alpha, 2),
             "total": round(gross + tax + scc + alpha, 2),

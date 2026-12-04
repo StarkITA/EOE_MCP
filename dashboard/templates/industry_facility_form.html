@@ -1,0 +1,59 @@
+{% extends "base.html" %}
+{% block title %}Struttura · Industria{% endblock %}
+{% block content %}
+<div class="head"><div><h1>{{ 'Modifica struttura' if form.original_name else 'Nuova struttura' }}</h1><div class="sub"><a href="/industria/strutture">‹ Strutture</a></div></div></div>
+{% include "_industry_tabs.html" %}
+{% if error %}<div class="notice err">{{ error }}</div>{% endif %}
+<form method="post" action="/industria/strutture/salva" class="panel stack" id="facility-form">
+  <input type="hidden" name="original_name" value="{{ form.original_name }}">
+  <input type="hidden" name="solar_system_id" value="{{ form.solar_system_id }}">
+  <input type="hidden" name="structure_id" value="{{ form.structure_id }}">
+  <div class="grid g3">
+    <label>Nome <input type="text" name="name" value="{{ form.name }}" required></label>
+    <label>Tipo
+      <select name="structure_type" id="stype">
+        {% for t in structure_types %}<option value="{{ t }}" {{ 'selected' if t == form.structure_type }}>{{ t|replace('_', ' ')|capitalize }}</option>{% endfor %}
+      </select></label>
+    <label>Sistema <input type="text" value="{{ form.solar_system_name or form.solar_system_id }}" disabled></label>
+  </div>
+  <h2 style="margin-top:12px">Tasse (%)</h2>
+  <div class="grid g4">
+    {% for k, label in tax_labels.items() %}
+    <label class="tax-field" data-kind="{{ k }}">{{ label }}
+      <input type="text" name="tax_{{ k }}" value="{{ form.taxes.get(k, '') }}" placeholder="{{ 'es. 1.0' if k == 'manufacturing' else 'uguale a manufacture' }}"></label>
+    {% endfor %}
+  </div>
+  <p class="muted small">Le tasse non indicate usano quella di manufacture. Mostro solo quelle applicabili al tipo di struttura.</p>
+  <h2 style="margin-top:12px">Rig</h2>
+  <div class="grid g3">
+    {% for r in form.rigs %}<input type="text" name="rig_{{ loop.index0 }}" value="{{ r }}" list="rigs-{{ rig_size.get(form.structure_type, 'none') }}" class="rig-input" placeholder="Rig {{ loop.index }} (scrivi per cercare)">{% endfor %}
+  </div>
+  {% for size, names in rig_options.items() %}<datalist id="rigs-{{ size }}">{% for n in names %}<option value="{{ n }}">{% endfor %}</datalist>{% endfor %}
+  <p class="muted small" id="rig-hint"></p>
+  <label>Note <input type="text" name="notes" value="{{ form.notes }}"></label>
+  <div class="actions"><button type="submit">Salva struttura</button></div>
+</form>
+<script>
+(function () {
+  const taxBy = {{ tax_by_structure|tojson }};
+  const rigSize = {{ rig_size|tojson }};
+  const sel = document.getElementById("stype");
+  function update() {
+    const kinds = taxBy[sel.value] || [];
+    document.querySelectorAll(".tax-field").forEach((el) => {
+      el.style.display = kinds.includes(el.dataset.kind) ? "" : "none";
+    });
+    const size = rigSize[sel.value];
+    document.querySelectorAll(".rig-input").forEach((el) => {
+      el.setAttribute("list", "rigs-" + (size || "none"));
+      el.disabled = !size;
+    });
+    document.getElementById("rig-hint").textContent = size
+      ? "Rig " + size + " per questa struttura (3 slot)."
+      : "Questo tipo di struttura non monta rig.";
+  }
+  sel.addEventListener("change", update);
+  update();
+})();
+</script>
+{% endblock %}
