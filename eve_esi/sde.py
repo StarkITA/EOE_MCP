@@ -27,7 +27,7 @@ import requests
 
 SDE_BASE_URL = os.environ.get("EVE_SDE_BASE_URL", "https://sde.evetech.net")
 DEFAULT_CACHE_DIR = os.environ.get("EVE_SDE_DIR", "sde_cache")
-SDE_TABLES = ["blueprints", "types", "groups", "categories", "typeDogma"]
+SDE_TABLES = ["blueprints", "types", "groups", "categories", "typeDogma", "dogmaAttributes"]
 DEFAULT_CHECK_INTERVAL = 24 * 3600
 
 # Dogma attributes kept in memory (all others in typeDogma are discarded).
@@ -44,7 +44,11 @@ INDUSTRY_DOGMA_ATTRIBUTES = {
     2602,  # strEngTimeBonus (hull multiplier, e.g. 0.85)
 }
 
-_KEY_FIELDS = ("_key", "typeID", "blueprintTypeID", "groupID", "categoryID", "id")
+# All dogma attributes are kept for these categories (structures and their rigs),
+# so bonuses can be looked up by attribute name and inspected.
+FULL_DOGMA_CATEGORIES = {65, 66}  # Structure, Structure Module
+
+_KEY_FIELDS = ("_key", "typeID", "blueprintTypeID", "groupID", "categoryID", "attributeID", "id")
 
 
 class SDEError(Exception):
@@ -93,6 +97,9 @@ class SDE:
     categories: dict[int, str] = field(default_factory=dict)
     blueprints: dict[int, dict[str, Any]] = field(default_factory=dict)
     dogma: dict[int, dict[int, float]] = field(default_factory=dict)
+    # attribute id -> internal name (e.g. 2594 -> "attributeEngRigMatBonus")
+    attribute_names: dict[int, str] = field(default_factory=dict)
+    _attribute_ids: dict[str, int] = field(default_factory=dict, repr=False)
     release: Optional[str] = None
     # product type_id -> (blueprint type_id, activity)
     _producers: dict[int, tuple[int, str]] = field(default_factory=dict, repr=False)
@@ -122,21 +129,32 @@ class SDE:
             sde.categories[_record_key(rec)] = _localized(rec.get("name")) or ""
         for rec in _iter_jsonl(d / "blueprints.jsonl"):
             sde.blueprints[_record_key(rec)] = rec.get("activities", {})
+        attrs_path = d / "dogmaAttributes.jsonl"
+        if attrs_path.exists():
+            for rec in _iter_jsonl(attrs_path):
+                name = rec.get("name")
+                if isinstance(name, dict):
+                    name = _localized(name)
+                if name:
+                    sde.attribute_names[_record_key(rec)] = str(name)
         dogma_path = d / "typeDogma.jsonl"
         if dogma_path.exists():
             for rec in _iter_jsonl(dogma_path):
+                tid = _record_key(rec)
+                keep_all = sde.category_id(tid) in FULL_DOGMA_CATEGORIES
                 attrs = {
                     int(a["attributeID"]): float(a["value"])
                     for a in rec.get("dogmaAttributes", [])
-                    if int(a["attributeID"]) in INDUSTRY_DOGMA_ATTRIBUTES
+                    if keep_all or int(a["attributeID"]) in INDUSTRY_DOGMA_ATTRIBUTES
                 }
                 if attrs:
-                    sde.dogma[_record_key(rec)] = attrs
+                    sde.dogma[tid] = attrs
 
         sde._build_indexes()
         return sde
 
     def _build_indexes(self) -> None:
+        self._attribute_ids = {n.lower(): i for i, n in self.attribute_names.items()}
         for bp_id, activities in self.blueprints.items():
             for activity in ("manufacturing", "reaction"):
                 for product in activities.get(activity, {}).get("products", []):
@@ -211,6 +229,22 @@ class SDE:
 
     def dogma_attr(self, type_id: int, attribute_id: int) -> Optional[float]:
         return self.dogma.get(type_id, {}).get(attribute_id)
+
+    def attribute_id(self, name: str) -> Optional[int]:
+        return self._attribute_ids.get(name.lower())
+
+    def dogma_by_name(self, type_id: int, name: str, fallback_id: Optional[int] = None) -> Optional[float]:
+        """Dogma attribute value looked up by attribute name (falls back to an ID)."""
+        attr_id = self.attribute_id(name)
+        if attr_id is not None:
+            value = self.dogma_attr(type_id, attr_id)
+            if value is not None:
+                return value
+        return self.dogma_attr(type_id, fallback_id) if fallback_id is not None else None
+
+    def named_dogma(self, type_id: int) -> dict[str, float]:
+        """All kept dogma attributes of a type, keyed by attribute name."""
+        return {self.attribute_names.get(a, str(a)): v for a, v in self.dogma.get(type_id, {}).items()}
 
 
 class SDEManager:

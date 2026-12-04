@@ -28,7 +28,10 @@ def test_wormhole_is_nullsec():
 def test_guess_rig_bonuses():
     assert guess_rig_bonuses("Standup M-Set Equipment Manufacturing Material Efficiency I") == {"me_bonus": 2.0}
     assert guess_rig_bonuses("Standup M-Set Equipment Manufacturing Material Efficiency II") == {"me_bonus": 2.4}
-    assert guess_rig_bonuses("Standup L-Set Basic Large Ship Manufacturing Efficiency I") == {}
+    assert guess_rig_bonuses("Standup L-Set Basic Large Ship Manufacturing Efficiency I") == {"me_bonus": 2.0, "te_bonus": 20.0}
+    assert guess_rig_bonuses("Standup XL-Set Laboratory Optimization I") == {"te_bonus": 20.0, "cost_bonus": 10.0}
+    assert guess_rig_bonuses("Standup L-Set Reactor Efficiency II") == {"me_bonus": 2.4, "te_bonus": 24.0}
+    assert guess_rig_bonuses("Standup L-Set Reprocessing Monitor I") == {}
     assert guess_rig_bonuses("Standup M-Set Ammunition Manufacturing Time Efficiency II") == {"te_bonus": 24.0}
 
 
@@ -58,3 +61,24 @@ def test_store_rejects_unknown_structure(tmp_path):
     store = FacilityStore(tmp_path / "f.json")
     with pytest.raises(ValueError):
         store.save(FacilityProfile(name="x", structure_type="palace", solar_system_id=1))
+
+
+@pytest.mark.parametrize("name,activity", [
+    ("Standup XL-Set Ship Manufacturing Efficiency I", "manufacturing"),
+    ("Standup XL-Set Structure and Component Manufacturing Efficiency I", "manufacturing"),
+    ("Standup XL-Set Laboratory Optimization I", "research"),
+    ("Standup L-Set Reactor Efficiency II", "reaction"),
+    ("Standup L-Set Reprocessing Monitor I", "reprocessing"),
+    ("Standup M-Set Invention Cost Optimization I", "research"),
+])
+def test_rig_activity(name, activity):
+    from eve_esi.facilities import rig_activity
+    assert rig_activity(name) == activity
+
+
+def test_xl_families():
+    ship = rig_family("Standup XL-Set Ship Manufacturing Efficiency I")
+    assert ship["ship_sizes"] == {"small", "medium", "large", "capital"} and ship["tech"] is None
+    sc = rig_family("Standup XL-Set Structure and Component Manufacturing Efficiency I")
+    assert "Structure" in sc["categories"] and "Construction Components" in sc["groups"]
+    assert rig_family("Standup L-Set Reactor Efficiency II")["all"] is True

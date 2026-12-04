@@ -39,10 +39,14 @@ SKILL_ADVANCED_INDUSTRY = 3388
 SKILL_REACTIONS = 45746
 
 ATTR_SEC_MODIFIER = {"highsec": 2355, "lowsec": 2356, "nullsec": 2357}
+SEC_MODIFIER_NAMES = {"highsec": "hiSecModifier", "lowsec": "lowSecModifier", "nullsec": "nullSecModifier"}
 ATTR_RIG_TE, ATTR_RIG_ME, ATTR_RIG_COST = 2593, 2594, 2595
 ATTR_HULL_ME, ATTR_HULL_COST, ATTR_HULL_TE = 2600, 2601, 2602
 
 ADVANCED_META_GROUPS = {2, 14}  # Tech II, Tech III
+
+# Reactor rigs have their own security scaling (they can't be fitted in high-sec).
+REACTOR_SECURITY_MULTIPLIERS = {"highsec": 1.0, "lowsec": 1.0, "nullsec": 1.1}
 
 
 @dataclass
@@ -84,36 +88,74 @@ def material_quantity(base_per_run: int, runs: int, me_multiplier: float) -> int
 
 
 def _hull_bonuses(sde: Optional[SDE], structure_type: str) -> dict[str, float]:
+    """Hull multipliers: manufacturing me/te/cost and reaction_te/reaction_cost."""
     spec = STRUCTURE_TYPES[structure_type]
     me, te, cost = spec["me"], spec["te"], spec["cost"]
+    r_te, r_cost = spec.get("reaction_te", 1.0), spec.get("reaction_cost", 1.0)
     type_id = spec["type_id"]
     if sde is not None and type_id is not None:
-        me = sde.dogma_attr(type_id, ATTR_HULL_ME) or me
-        te = sde.dogma_attr(type_id, ATTR_HULL_TE) or te
-        cost = sde.dogma_attr(type_id, ATTR_HULL_COST) or cost
-    return {"me": me, "te": te, "cost": cost}
+        me = sde.dogma_by_name(type_id, "strEngMatBonus", ATTR_HULL_ME) or me
+        te = sde.dogma_by_name(type_id, "strEngTimeBonus", ATTR_HULL_TE) or te
+        cost = sde.dogma_by_name(type_id, "strEngCostBonus", ATTR_HULL_COST) or cost
+        for attr, value in sde.named_dogma(type_id).items():
+            a = attr.lower()
+            if "reaction" in a and "time" in a and 0 < value < 1:
+                r_te = value
+            elif "reaction" in a and "cost" in a and 0 < value < 1:
+                r_cost = value
+    return {"me": me, "te": te, "cost": cost, "reaction_te": r_te, "reaction_cost": r_cost}
 
 
 def _rig_bonuses(sde: Optional[SDE], rig: RigProfile, sec_class: str) -> dict[str, float]:
     """Return rig bonus percentages (already multiplied by security)."""
     guess = guess_rig_bonuses(rig.name)
     me, te, cost = rig.me_bonus, rig.te_bonus, rig.cost_bonus
-    sec_mult = DEFAULT_SECURITY_MULTIPLIERS[sec_class]
+    defaults = REACTOR_SECURITY_MULTIPLIERS if rig.activity == "reaction" else DEFAULT_SECURITY_MULTIPLIERS
+    sec_mult = defaults[sec_class]
     if sde is not None and rig.type_id is not None:
-        if me is None and sde.dogma_attr(rig.type_id, ATTR_RIG_ME) is not None:
-            me = abs(sde.dogma_attr(rig.type_id, ATTR_RIG_ME))
-        if te is None and sde.dogma_attr(rig.type_id, ATTR_RIG_TE) is not None:
-            te = abs(sde.dogma_attr(rig.type_id, ATTR_RIG_TE))
-        if cost is None and sde.dogma_attr(rig.type_id, ATTR_RIG_COST) is not None:
-            cost = abs(sde.dogma_attr(rig.type_id, ATTR_RIG_COST))
-        dogma_sec = sde.dogma_attr(rig.type_id, ATTR_SEC_MODIFIER[sec_class])
+        tid = rig.type_id
+        d_me = sde.dogma_by_name(tid, "attributeEngRigMatBonus", ATTR_RIG_ME)
+        d_te = sde.dogma_by_name(tid, "attributeEngRigTimeBonus", ATTR_RIG_TE)
+        d_cost = sde.dogma_by_name(tid, "attributeEngRigCostBonus", ATTR_RIG_COST)
+        me = abs(d_me) if me is None and d_me is not None else me
+        te = abs(d_te) if te is None and d_te is not None else te
+        cost = abs(d_cost) if cost is None and d_cost is not None else cost
+        dogma_sec = sde.dogma_by_name(tid, SEC_MODIFIER_NAMES[sec_class], ATTR_SEC_MODIFIER[sec_class])
         if dogma_sec is not None:
             sec_mult = dogma_sec
     me = guess.get("me_bonus", 0.0) if me is None else me
     te = guess.get("te_bonus", 0.0) if te is None else te
-    cost = 0.0 if cost is None else cost
+    cost = guess.get("cost_bonus", 0.0) if cost is None else cost
     return {"me": me * sec_mult, "te": te * sec_mult, "cost": cost * sec_mult,
             "security_multiplier": sec_mult}
+
+
+def describe_rig(sde: Optional[SDE], rig: RigProfile, sec_class: str) -> dict[str, Any]:
+    """Effective bonuses of a rig in a security class, with where they came from."""
+    rb = _rig_bonuses(sde, rig, sec_class)
+    has_dogma = bool(sde is not None and rig.type_id is not None and sde.dogma.get(rig.type_id))
+    fam = rig_family(rig.name)
+    applies_to: Any
+    if rig.categories or rig.groups:
+        applies_to = {"categories": rig.categories, "groups": rig.groups}
+    elif fam["all"]:
+        applies_to = f"all {rig.activity} jobs"
+    else:
+        applies_to = {k: sorted(v) for k, v in fam.items() if isinstance(v, set) and v}
+        if fam["tech"]:
+            applies_to["tech"] = fam["tech"]
+    return {
+        "name": rig.name,
+        "type_id": rig.type_id,
+        "activity": rig.activity,
+        "me_bonus_pct": round(rb["me"], 4),
+        "te_bonus_pct": round(rb["te"], 4),
+        "cost_bonus_pct": round(rb["cost"], 4),
+        "security_multiplier": rb["security_multiplier"],
+        "bonus_source": "manual" if any(v is not None for v in (rig.me_bonus, rig.te_bonus, rig.cost_bonus))
+                        else "sde_dogma" if has_dogma else "rig_name",
+        "applies_to": applies_to or "unknown: set categories/groups in facilities.json",
+    }
 
 
 def rig_applies(sde: SDE, rig: RigProfile, product_type_id: int, activity: str) -> bool:
@@ -126,6 +168,8 @@ def rig_applies(sde: SDE, rig: RigProfile, product_type_id: int, activity: str) 
         return category in rig.categories or group in rig.groups
 
     fam = rig_family(rig.name)
+    if fam["all"]:
+        return True
     t = sde.types.get(product_type_id)
     is_advanced = bool(t and t.meta_group_id in ADVANCED_META_GROUPS)
     if fam["tech"] == "advanced" and not is_advanced:
@@ -155,7 +199,9 @@ def resolve_facility_bonuses(
     b = FacilityBonuses(security_class=sec, hull=hull)
     if activity == "manufacturing":
         b.me_multiplier, b.te_multiplier = hull["me"], hull["te"]
-    b.cost_multiplier = hull["cost"]
+        b.cost_multiplier = hull["cost"]
+    elif activity == "reaction":
+        b.te_multiplier, b.cost_multiplier = hull["reaction_te"], hull["reaction_cost"]
     for rig in facility.rigs:
         if not rig_applies(sde, rig, product_type_id, activity):
             continue

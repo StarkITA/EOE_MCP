@@ -30,9 +30,11 @@ def test_blueprint_by_product_and_by_blueprint(sde):
     assert sde.get_blueprint(34) is None
 
 
-def test_dogma_keeps_only_industry_attributes(sde):
+def test_dogma_by_name_and_full_structure_dogma(sde):
     assert sde.dogma_attr(35825, 2602) == 0.85
-    assert sde.dogma_attr(35825, 9) is None
+    assert sde.dogma_by_name(35825, "strEngTimeBonus") == 0.85
+    assert sde.named_dogma(35825)["hp"] == 1000  # structures keep every attribute
+    assert 587 not in sde.dogma  # other types keep only industry attributes
 
 
 def test_named_keys_and_plain_names(tmp_path):

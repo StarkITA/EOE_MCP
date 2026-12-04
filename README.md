@@ -563,7 +563,8 @@ mindmap
 | `find_blueprint` | Base materials, products and time of a blueprint |
 | `list_structures` | Player structures (Raitaru, Azbel, Sotiyo, Athanor, Tatara, citadels...) and NPC stations in a system, with type, owner and services |
 | `save_industry_facility` | Save a facility profile: structure type, system, rigs, industry tax (or fill system and type from a `structure_id`) |
-| `list_industry_facilities` / `delete_industry_facility` | Manage saved facility profiles |
+| `list_industry_facilities` / `delete_industry_facility` | Manage saved facility profiles (shows effective hull and rig bonuses) |
+| `inspect_rig` | How a rig or structure is read from the SDE: raw dogma, effective bonuses per security, activity and products |
 | `get_system_cost_index` | Industry cost indices of a solar system |
 | `calculate_industry_job` | Materials, time, job cost and optional profit of a manufacturing or reaction job |
 
@@ -761,7 +762,20 @@ Parameters:
 | `structure_id` | Player structure ID (from `list_structures`) or NPC station ID: fills system and type |
 | `notes` | Free text (defaults to the structure name) |
 
-Use `list_industry_facilities` to see them and `delete_industry_facility` to remove one.
+Use `list_industry_facilities` to see them and `delete_industry_facility` to remove one. Both the save reply and the list show `rigs_effective`: each rig's ME/TE/cost bonus in the facility's security class, its activity, which products it applies to and where the numbers came from (`sde_dogma`, `rig_name` or `manual`). The stored rig fields stay `null` on purpose: bonuses are read from the SDE at calculation time, so they follow game changes.
+
+Rigs are recognised by family and activity:
+
+| Rig family | Activity | Applies to |
+|---|---|---|
+| M-Set `... Material/Time Efficiency` | manufacturing | its product family (e.g. *Basic Medium Ship*, *Equipment*) |
+| L-Set `... Manufacturing Efficiency` | manufacturing | its product family, ME and TE |
+| XL-Set `Ship Manufacturing Efficiency` | manufacturing | all ships |
+| XL-Set `Structure and Component Manufacturing Efficiency` | manufacturing | structures and construction components |
+| XL-Set `Equipment and Consumable Manufacturing Efficiency` | manufacturing | modules, ammunition, drones, fighters |
+| `Reactor Efficiency` | reaction | all reactions (security multiplier ×1.1 in null-sec) |
+| `Laboratory Optimization`, invention/research/copy rigs | research | not used by manufacturing/reaction calculations |
+| `Reprocessing Monitor` and other resource rigs | reprocessing | ignored |
 
 #### Editing `facilities.json` by hand
 
@@ -943,7 +957,8 @@ job cost = EIV × (cost index × hull_cost × rig_cost)
 ### 7. Limitations
 
 - **Rig applicability is guessed from the rig name** (*Basic/Advanced Small/Medium/Large Ship*, *Capital Ship*, *Equipment*, *Ammunition*, *Drone and Fighter*, *Structure*, component rigs). Unusual rigs may not match; override them with `categories` / `groups`.
-- **Not modelled yet:** the Tatara/Athanor reaction role bonuses, T2 science skills and encryption skills, industry implants, invention, research and copying jobs.
+- **Reaction hull bonuses** are read from the structure's SDE dogma when present; otherwise the Tatara's 25% reaction time bonus is assumed. Check with `inspect_rig("Tatara")`.
+- **Not modelled yet:** T2 science skills and encryption skills, industry implants, invention, research and copying jobs.
 - **Market prices** come from the whole region (e.g. all of The Forge, not only Jita 4-4), one ESI request per item, so jobs with many materials take longer with `price_source`.
 - **The SDE is loaded into memory** when the first industry tool runs. Only industry-relevant dogma attributes are kept.
 

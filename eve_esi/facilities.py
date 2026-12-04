@@ -29,7 +29,7 @@ STRUCTURE_TYPES: dict[str, dict[str, Any]] = {
     "azbel": {"type_id": 35826, "me": 0.99, "te": 0.80, "cost": 0.96},
     "sotiyo": {"type_id": 35827, "me": 0.99, "te": 0.70, "cost": 0.95},
     "athanor": {"type_id": 35835, "me": 1.0, "te": 1.0, "cost": 1.0},
-    "tatara": {"type_id": 35836, "me": 1.0, "te": 1.0, "cost": 1.0},
+    "tatara": {"type_id": 35836, "me": 1.0, "te": 1.0, "cost": 1.0, "reaction_te": 0.75},
 }
 
 # Rig bonus multiplier by security class, used when SDE dogma is unavailable.
@@ -62,6 +62,14 @@ RIG_CATEGORY_FAMILIES: dict[str, set[str]] = {
     "ammunition": {"Charge"},
     "drone and fighter": {"Drone", "Fighter"},
     "structure": {"Structure", "Structure Module", "Starbase", "Sovereignty Structures"},
+}
+
+
+# Component groups for the XL-Set "Structure and Component" family.
+COMPONENT_GROUPS = {
+    "Construction Components", "Capital Construction Components",
+    "Advanced Capital Construction Components", "Hybrid Tech Components",
+    "Structure Components",
 }
 
 
@@ -152,47 +160,96 @@ class FacilityStore:
         return True
 
 
-def guess_rig_bonuses(name: str) -> dict[str, float]:
-    """Guess rig bonus percentages from a Standup rig name.
+def rig_activity(name: str) -> str:
+    """Industry activity a Standup rig affects, from its name.
 
-    Engineering rigs: material T1 2.0 / T2 2.4, time T1 20 / T2 24.
+    manufacturing | reaction | research (ME/TE research, copying, invention) |
+    reprocessing | other
+    """
+    n = name.lower()
+    if "reactor" in n or "reaction" in n:
+        return "reaction"
+    if any(k in n for k in ("laboratory", "invention", "research", "blueprint copy", "copy ")):
+        return "research"
+    if any(k in n for k in ("reprocessing", "refining", "monitor")):
+        return "reprocessing"
+    if "manufacturing" in n or "efficiency" in n:
+        return "manufacturing"
+    return "other"
+
+
+def guess_rig_bonuses(name: str) -> dict[str, float]:
+    """Guess rig bonus percentages (before the security multiplier) from a rig name.
+
+    Used only when the SDE has no dogma for the rig.
+      - "... Material Efficiency" M-Set rigs: ME 2.0 / 2.4 (T1 / T2)
+      - "... Time Efficiency" M-Set rigs:     TE 20 / 24
+      - combined "... Efficiency" L/XL-Set rigs (manufacturing, reactor): both
+      - "Laboratory Optimization": TE 20 / 24 and cost 10 / 12
     """
     n = name.lower()
     tech2 = bool(re.search(r"\bii\s*$", n))
-    out: dict[str, float] = {}
+    me, te, cost = (2.4, 24.0, 12.0) if tech2 else (2.0, 20.0, 10.0)
     if "material efficiency" in n:
-        out["me_bonus"] = 2.4 if tech2 else 2.0
+        return {"me_bonus": me}
     if "time efficiency" in n:
-        out["te_bonus"] = 24.0 if tech2 else 20.0
-    return out
+        return {"te_bonus": te}
+    if "laboratory optimization" in n:
+        return {"te_bonus": te, "cost_bonus": cost}
+    if "efficiency" in n and rig_activity(name) in ("manufacturing", "reaction"):
+        return {"me_bonus": me, "te_bonus": te}
+    return {}
 
 
 def rig_family(name: str) -> dict[str, Any]:
     """Derive which products a rig applies to from its name.
 
     Returns {"categories": set[str], "ship_sizes": set[str], "tech": "basic"|"advanced"|None,
-             "groups": set[str]}. Best effort: unknown families return empty sets.
+             "groups": set[str], "all": bool}. ``all`` means every product of the
+    rig's activity (e.g. "Reactor Efficiency"). Unknown families return empty sets.
     """
     n = name.lower()
-    fam: dict[str, Any] = {"categories": set(), "ship_sizes": set(), "tech": None, "groups": set()}
+    fam: dict[str, Any] = {"categories": set(), "ship_sizes": set(), "tech": None,
+                           "groups": set(), "all": False}
     if "advanced" in n:
         fam["tech"] = "advanced"
     elif "basic" in n:
         fam["tech"] = "basic"
+
+    if rig_activity(name) == "reaction":
+        if "composite" in n:
+            fam["groups"] |= {"Composite", "Intermediate Materials"}
+        elif "hybrid" in n:
+            fam["groups"] |= {"Hybrid Polymers"}
+        elif "biochemical" in n:
+            fam["groups"] |= {"Biochemical Material"}
+        else:
+            fam["all"] = True
+        return fam
+
+    # XL-Set combined families
+    if "ship manufacturing" in n and not any(f"{z} ship" in n for z in ("small", "medium", "large", "capital")):
+        fam["ship_sizes"] |= set(SHIP_GROUPS_BY_SIZE)
+    if "structure and component" in n:
+        fam["categories"] |= RIG_CATEGORY_FAMILIES["structure"]
+        fam["groups"] |= COMPONENT_GROUPS
+    if "equipment and consumable" in n:
+        for key in ("equipment", "ammunition", "drone and fighter"):
+            fam["categories"] |= RIG_CATEGORY_FAMILIES[key]
+
     for size in ("small", "medium", "large"):
         if f"{size} ship" in n:
             fam["ship_sizes"].add(size)
     if "capital ship" in n:
         fam["ship_sizes"].add("capital")
-    for key, cats in RIG_CATEGORY_FAMILIES.items():
-        if key in n:
-            fam["categories"] |= cats
+    if "structure and component" not in n and "equipment and consumable" not in n:
+        for key, cats in RIG_CATEGORY_FAMILIES.items():
+            if key in n:
+                fam["categories"] |= cats
     if "capital component" in n:
-        fam["groups"] |= {"Capital Construction Components", "Advanced Capital Construction Components"}
-        if fam["tech"] == "basic":
-            fam["groups"] = {"Capital Construction Components"}
-        elif fam["tech"] == "advanced":
-            fam["groups"] = {"Advanced Capital Construction Components"}
+        fam["groups"] |= {"Capital Construction Components"} if fam["tech"] == "basic" else \
+            {"Advanced Capital Construction Components"} if fam["tech"] == "advanced" else \
+            {"Capital Construction Components", "Advanced Capital Construction Components"}
     elif "advanced component" in n:
         fam["groups"] |= {"Construction Components", "Hybrid Tech Components"}
     return fam

@@ -21,7 +21,7 @@ from eve_esi.endpoints import characters, skills, assets, wallet, fittings, mark
 from eve_esi.endpoints import navigation, hauling, fitting_analysis, industry, structures
 from eve_esi.endpoints import skills as skills_mod
 from eve_esi import industry_calc
-from eve_esi.facilities import STRUCTURE_TYPES, FacilityProfile, FacilityStore, RigProfile
+from eve_esi.facilities import STRUCTURE_TYPES, FacilityProfile, FacilityStore, RigProfile, rig_activity
 from eve_esi.sde import SDE, SDEError, SDEManager
 from eve_esi.remote import PendingLogins
 
@@ -1017,7 +1017,7 @@ def save_industry_facility(
         rig_profiles = []
         for rig_name in rigs or []:
             rig_id = sde.find_type_id(rig_name)
-            activity = "reaction" if "reactor" in rig_name.lower() else "manufacturing"
+            activity = rig_activity(sde.type_name(rig_id) if rig_id else rig_name)
             rig_profiles.append(RigProfile(name=sde.type_name(rig_id) if rig_id else rig_name,
                                            type_id=rig_id, activity=activity))
         profile = FacilityProfile(
@@ -1029,8 +1029,7 @@ def save_industry_facility(
         _get_facility_store().save(profile)
     except (ValueError, ESIError, OSError, RuntimeError) as e:
         return json.dumps({"error": str(e)})
-    out = profile.model_dump()
-    out["security_class"] = profile.security_class
+    out = _facility_view(profile, sde)
     unknown = [r.name for r in profile.rigs if r.type_id is None]
     if unknown:
         out["warning"] = f"Rigs not found in SDE (bonuses guessed from name): {unknown}"
@@ -1154,14 +1153,49 @@ def list_structures(
     return json.dumps(out, indent=2)
 
 
+def _facility_view(profile: FacilityProfile, sde: SDE | None) -> dict[str, Any]:
+    """Profile as stored, plus the effective rig bonuses in its security class."""
+    d = profile.model_dump()
+    d["security_class"] = profile.security_class
+    d["hull_bonuses"] = industry_calc._hull_bonuses(sde, profile.structure_type)
+    d["rigs_effective"] = [industry_calc.describe_rig(sde, r, profile.security_class)
+                           for r in profile.rigs]
+    return d
+
+
 @mcp.tool()
 def list_industry_facilities() -> str:
-    """List saved industry facility profiles."""
-    out = []
-    for p in _get_facility_store().list():
-        d = p.model_dump()
-        d["security_class"] = p.security_class
-        out.append(d)
+    """List saved industry facility profiles with effective hull and rig bonuses."""
+    try:
+        sde: SDE | None = _get_sde()
+    except SDEError:
+        sde = None
+    return json.dumps([_facility_view(p, sde) for p in _get_facility_store().list()], indent=2)
+
+
+@mcp.tool()
+def inspect_rig(name: str, security: str = "nullsec") -> str:
+    """Show how a Standup rig (or structure hull) is interpreted: raw SDE dogma
+    attributes, effective bonuses in a security class, activity and products.
+
+    Args:
+        name: Rig or structure name (exact) or type ID.
+        security: highsec, lowsec or nullsec.
+    """
+    try:
+        sde = _get_sde()
+        type_id = _resolve_item(sde, name)
+    except (SDEError, ValueError) as e:
+        return json.dumps({"error": str(e)})
+    type_name = sde.type_name(type_id)
+    out: dict[str, Any] = {"type_id": type_id, "name": type_name,
+                           "group": sde.group_name(type_id),
+                           "dogma": sde.named_dogma(type_id)}
+    if security not in ("highsec", "lowsec", "nullsec"):
+        return json.dumps({"error": "security must be highsec, lowsec or nullsec"})
+    if sde.categories.get(sde.category_id(type_id) or -1) == "Structure Module":
+        rig = RigProfile(name=type_name, type_id=type_id, activity=rig_activity(type_name))
+        out["effective"] = industry_calc.describe_rig(sde, rig, security)
     return json.dumps(out, indent=2)
 
 
