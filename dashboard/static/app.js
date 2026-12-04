@@ -45,7 +45,7 @@
           list.replaceChildren(...items.map((it) => {
             const o = document.createElement("option");
             o.value = it.name;
-            o.label = it.activity === "reaction" ? "Reazione" : "Manufacture";
+            if (it.activity) o.label = it.activity === "reaction" ? "Reazione" : "Manufacture";
             return o;
           }));
         } catch (e) { /* offline: keep typing by hand */ }

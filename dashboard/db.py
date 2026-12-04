@@ -146,6 +146,12 @@ CREATE TABLE IF NOT EXISTS blueprints (
 );
 CREATE INDEX IF NOT EXISTS blueprints_type ON blueprints(type_id);
 
+CREATE TABLE IF NOT EXISTS solar_systems (
+    id               INTEGER PRIMARY KEY,
+    name             TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS solar_systems_name ON solar_systems(name COLLATE NOCASE);
+
 CREATE TABLE IF NOT EXISTS cost_indices (
     solar_system_id  INTEGER NOT NULL,
     activity         TEXT NOT NULL,

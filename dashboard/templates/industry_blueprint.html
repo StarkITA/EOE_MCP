@@ -1,0 +1,59 @@
+{% extends "base.html" %}
+{% from "_research_params.html" import research_params %}
+{% block title %}{{ bp_name }} · Blueprint{% endblock %}
+{% block content %}
+<div class="head"><div><h1>{{ bp_name }}</h1><div class="sub"><a href="/industria/blueprint">‹ Catalogo</a>{% if product %} · produce {{ product }}{% endif %}</div></div></div>
+{% include "_industry_tabs.html" %}
+<div class="split">
+  <section class="panel">
+    <h2>BPO posseduti ({{ bpos|length }})</h2>
+    <table>
+      <tr><th class="num">ME</th><th class="num">TE</th><th>Personaggio</th><th>Luogo</th><th></th></tr>
+      {% for b in bpos %}<tr><td class="num">{{ b.me }}</td><td class="num">{{ b.te }}</td><td>{{ b.character_name }}</td><td class="muted small">{{ b.location }}</td>
+        <td class="num"><a class="btn ghost" href="?{{ dict(params, me=b.me)|urlencode }}">Analizza da ME {{ b.me }}</a></td></tr>
+      {% else %}<tr><td colspan="5" class="muted">Nessun BPO di questo blueprint.</td></tr>{% endfor %}
+    </table>
+  </section>
+  <section class="panel">
+    <h2>BPC collegati ({{ bpcs|length }})</h2>
+    <table>
+      <tr><th class="num">ME</th><th class="num">TE</th><th class="num">Run</th><th>Personaggio</th><th>Luogo</th></tr>
+      {% for b in bpcs %}<tr><td class="num">{{ b.me }}</td><td class="num">{{ b.te }}</td><td class="num">{{ b.runs }}</td><td>{{ b.character_name }}</td><td class="muted small">{{ b.location }}</td></tr>
+      {% else %}<tr><td colspan="5" class="muted">Nessuna copia.</td></tr>{% endfor %}
+    </table>
+  </section>
+</div>
+
+{% set a = analysis %}
+{% if a and a.error %}<div class="notice">{{ a.error }}</div>
+{% elif a %}
+<section class="panel">
+  <div class="panel-head"><div><h2>Ricerca ME da {{ a.current_me }} a 10</h2>
+    <div class="muted">{{ a.reason }}{% if a.recommended > a.current_me %}: {{ fmt_dur(a.levels[:a.recommended - a.current_me]|sum(attribute='seconds')) }} di ricerca, guadagno netto {{ (a.levels[:a.recommended - a.current_me]|sum(attribute='net'))|isk }} ISK su {{ settings.expected_runs }} run{% endif %}.</div></div>
+    <div class="hero">ME {{ a.recommended }}</div>
+  </div>
+  {{ research_params(params, facilities, {'me': a.current_me}) }}
+  <div class="table-scroll"><table>
+    <tr><th class="num">Livello</th><th class="num">Tempo</th><th class="num">Tempo cumulato</th><th class="num">Costo job</th><th class="num">Risparmio / run</th><th class="num">Risparmio su {{ settings.expected_runs }} run</th><th class="num">Netto</th><th class="num">Payback</th><th class="num">ISK / ora</th><th></th></tr>
+    {% for lv in a.levels %}
+    <tr class="{{ 'dim' if not lv.worth }}">
+      <td class="num">ME {{ lv.level }}</td>
+      <td class="num">{{ fmt_dur(lv.seconds) }}</td>
+      <td class="num muted">{{ fmt_dur(lv.cumulative_seconds) }}</td>
+      <td class="num">{{ lv.cost|isk }}</td>
+      <td class="num">{{ lv.savings_per_run|isk }}</td>
+      <td class="num">{{ lv.savings_total|isk }}</td>
+      <td class="num {{ 'pos' if lv.net > 0 else 'neg' }}">{{ lv.net|isk }}</td>
+      <td class="num">{% if lv.payback_runs is none %}mai{% elif lv.payback_runs < 1 %}&lt; 1 run{% else %}{{ '%.0f run'|format(lv.payback_runs) }}{% endif %}</td>
+      <td class="num {{ 'neg' if lv.isk_per_hour < 0 }}">{{ lv.isk_per_hour|isk }}</td>
+      <td>{% if lv.level <= a.recommended %}<span class="status-pill ok">conviene</span>{% elif lv.net > 0 %}<span class="status-pill warn">poco ISK/ora</span>{% else %}<span class="status-pill missing">non si ripaga</span>{% endif %}</td>
+    </tr>{% endfor %}
+  </table></div>
+  <p class="muted small">
+    Rank {{ '%g'|format(a.rank) }} · EIV {{ a.eiv|isk }} ISK · tempo ×{{ '%.3f'|format(a.time_multiplier) }} (Metallurgy 5, Advanced Industry 5{% if a.research_facility %}, {{ a.research_facility }}{% endif %}) · costo struttura ×{{ '%.3f'|format(a.cost_multiplier) }}.
+    Il risparmio usa il prezzo medio CCP dei materiali e l'arrotondamento per job{% if a.manufacturing_facility %} in {{ a.manufacturing_facility }}{% endif %}; il costo di ogni livello = indice di costo ricerca ME del sistema + tassa + SCC 4%.
+    Payback = run da costruire perché il risparmio paghi il job. Un livello conviene se si ripaga sulle run previste e rende almeno {{ '%g'|format(params.min) }} M ISK per ora di ricerca; mi fermo al primo che non conviene.
+  </p>
+</section>
+{% endif %}
+{% endblock %}

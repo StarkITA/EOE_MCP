@@ -113,6 +113,19 @@ def search_products(sde: SDE, text: str, limit: int = 20) -> list[dict[str, Any]
     return [{"name": n, "type_id": t, "activity": a} for n, t, a in (starts + contains)[:limit]]
 
 
+def search_systems(db: Database, text: str, limit: int = 15) -> list[dict[str, Any]]:
+    """Solar systems whose name starts with text, then contains it (case-insensitive)."""
+    needle = text.strip()
+    if len(needle) < 2:
+        return []
+    esc = needle.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    rows = db.query(
+        """SELECT id, name, CASE WHEN name LIKE ? ESCAPE '\\' THEN 0 ELSE 1 END AS rank
+           FROM solar_systems WHERE name LIKE ? ESCAPE '\\'
+           ORDER BY rank, name LIMIT ?""", (f"{esc}%", f"%{esc}%", limit))
+    return [{"id": r["id"], "name": r["name"]} for r in rows]
+
+
 def facility_store() -> FacilityStore:
     return FacilityStore()
 
@@ -507,3 +520,85 @@ __all__ = [
     "create_project", "update_project", "delete_project", "add_item", "remove_item",
     "build_plan", "format_duration",
 ]
+
+
+# ── blueprint catalogue and ME research ─────────────────────────
+
+RESEARCH_ACTIVITY = "researching_material_efficiency"
+
+
+def default_research_facility(facilities: dict[str, FacilityProfile]) -> Optional[FacilityProfile]:
+    """A facility with a research rig, else an engineering complex, else none."""
+    from dashboard.research import SCIENCE_HULLS
+    fs = list(facilities.values())
+    for f in fs:
+        if any(r.activity == "research" for r in f.rigs):
+            return f
+    return next((f for f in fs if f.structure_type in SCIENCE_HULLS), None)
+
+
+def default_manufacturing_facility(facilities: dict[str, FacilityProfile]) -> Optional[FacilityProfile]:
+    from dashboard.research import SCIENCE_HULLS
+    fs = list(facilities.values())
+    for f in fs:
+        if f.structure_type in SCIENCE_HULLS and any(r.activity == "manufacturing" for r in f.rigs):
+            return f
+    return next((f for f in fs if f.structure_type in SCIENCE_HULLS), None)
+
+
+def research_context(db: Database) -> dict[str, Any]:
+    return {
+        "prices": {r["type_id"]: r["average_price"] or 0.0
+                   for r in db.query("SELECT type_id, average_price FROM prices")},
+        "adjusted": {r["type_id"]: r["adjusted_price"] or 0.0
+                     for r in db.query("SELECT type_id, adjusted_price FROM prices")},
+        "cost_index": _cost_indices(db),
+    }
+
+
+def analyse_blueprint(sde: SDE, ctx: dict[str, Any], blueprint_type_id: int, current_me: int,
+                      research_facility: Optional[FacilityProfile],
+                      manufacturing_facility: Optional[FacilityProfile], settings: Any):
+    from dashboard.research import analyse_me
+    ci = 0.0
+    if research_facility is not None:
+        ci = ctx["cost_index"].get((research_facility.solar_system_id, RESEARCH_ACTIVITY), 0.0)
+    return analyse_me(sde, blueprint_type_id, current_me, prices=ctx["prices"],
+                      adjusted=ctx["adjusted"], research_facility=research_facility,
+                      research_cost_index=ci, manufacturing_facility=manufacturing_facility,
+                      settings=settings)
+
+
+def blueprint_catalogue(db: Database, sde: Optional[SDE], owned: dict[int, list[OwnedBlueprint]],
+                        research_facility: Optional[FacilityProfile],
+                        manufacturing_facility: Optional[FacilityProfile],
+                        settings: Any) -> list[dict[str, Any]]:
+    """One row per blueprint type: its BPOs, its BPCs and the ME worth reaching."""
+    ctx = research_context(db) if sde else None
+    rows = []
+    for type_id, items in owned.items():
+        bpos = sorted((b for b in items if b.is_original), key=lambda b: (-b.me, -b.te))
+        bpcs = sorted((b for b in items if not b.is_original), key=lambda b: (-b.me, -b.te, -b.runs))
+        name = sde.type_name(type_id) if sde else db.scalar(
+            "SELECT name FROM names WHERE id = ?", (type_id,), f"#{type_id}")
+        analysis = None
+        if sde and bpos:
+            analysis = analyse_blueprint(sde, ctx, type_id, bpos[0].me, research_facility,
+                                         manufacturing_facility, settings)
+            if analysis.error:
+                analysis = None
+        todo_seconds = 0.0
+        if analysis:
+            todo_seconds = sum(lv.seconds for lv in analysis.levels if lv.level <= analysis.recommended)
+        bp = sde.get_blueprint(type_id) if sde else None
+        rows.append({
+            "type_id": type_id, "name": name, "bpos": bpos, "bpcs": bpcs,
+            "bpc_runs": sum(max(b.runs, 0) for b in bpcs),
+            "characters": sorted({b.character_name for b in items}),
+            "activity": bp["activity"] if bp else None,
+            "analysis": analysis,
+            "to_research": bool(analysis and analysis.recommended > bpos[0].me),
+            "todo_seconds": todo_seconds,
+        })
+    rows.sort(key=lambda r: (not r["bpos"], r["name"]))
+    return rows

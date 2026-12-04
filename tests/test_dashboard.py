@@ -90,6 +90,8 @@ class FakeClient(ESIClient):
         if path.endswith("/contracts/555/items/"):
             return [{"record_id": 1, "type_id": 34, "quantity": 2_000_000, "is_included": True},
                     {"record_id": 2, "type_id": 1230, "quantity": 10, "is_included": False}], exp
+        if path == "/universe/systems/":
+            return [30000142, 30004345], exp
         if path == "/industry/systems/":
             return [{"solar_system_id": 30004345, "cost_indices": [
                 {"activity": "manufacturing", "cost_index": 0.05},
@@ -135,7 +137,8 @@ class FakeClient(ESIClient):
         assert path == "/universe/names/"
         known = {34: ("Tritanium", "inventory_type"), 1230: ("Veldspar", "inventory_type"),
                  60003760: ("Jita IV - Moon 4 - Caldari Navy Assembly Plant", "station"),
-                 30000142: ("Jita", "solar_system"), 98000001: ("Test Corp", "corporation"),
+                 30000142: ("Jita", "solar_system"), 30004345: ("5LJ-MD", "solar_system"),
+                 98000001: ("Test Corp", "corporation"),
                  2112000001: ("Buyer Person", "character")}
         return [{"id": i, "name": known[i][0], "category": known[i][1]}
                 for i in json_data if i in known]

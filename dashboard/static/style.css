@@ -50,7 +50,7 @@ main { max-width: 1400px; margin: 0 auto; padding: 24px 28px 60px; }
 
 /* filters */
 .filters { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
-select, input[type=text], input[type=password], input[type=search] {
+select, input[type=text], input[type=password], input[type=search], input[type=number] {
   background: var(--surface); color: var(--text); border: 1px solid var(--line);
   padding: 8px 10px; font: inherit; border-radius: 3px; }
 select:focus, input:focus { outline: 1px solid var(--accent-dim); }
@@ -187,3 +187,8 @@ form.inline { display: flex; gap: 8px; margin-top: 12px; }
 .status-pill.missing { color: var(--err); border-color: #5a2a2a; background: rgba(235, 98, 99, .08); }
 input:disabled { opacity: .5; }
 .hero.neg { color: var(--neg); }
+form.params { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-end; margin: 12px 0 16px; }
+form.params label { display: flex; flex-direction: column; gap: 4px; font-size: 11px; color: var(--muted); letter-spacing: .04em; }
+form.params input[type=number] { width: 120px; }
+form.filters label.check { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--text); }
+tr.dim td { opacity: .55; }

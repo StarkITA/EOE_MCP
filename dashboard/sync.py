@@ -58,6 +58,7 @@ DATASETS: list[Dataset] = [
 DATASET_BY_NAME = {d.name: d for d in DATASETS}
 PRICES_INTERVAL = 6 * 3600
 COST_INDEX_INTERVAL = 3600
+SYSTEMS_INTERVAL = 7 * 24 * 3600
 ERROR_RETRY = 10 * 60
 SCOPE_RETRY = 6 * 3600
 
@@ -153,6 +154,9 @@ class Syncer:
             public = self.client_factory(config, None)
             if self._due(GLOBAL, "prices"):
                 self._run(GLOBAL, "prices", lambda: self._sync_prices(public))
+            if self._due(GLOBAL, "systems"):
+                self._run(GLOBAL, "systems", lambda: self._sync_systems(public),
+                          min_interval=SYSTEMS_INTERVAL)
             if self._due(GLOBAL, "cost_indices"):
                 self._run(GLOBAL, "cost_indices", lambda: self._sync_cost_indices(public),
                           min_interval=COST_INDEX_INTERVAL)
@@ -256,6 +260,17 @@ class Syncer:
                  for p in res.data or []],
             )
         return res.expires
+
+    def _sync_systems(self, client: ESIClient) -> Optional[datetime]:
+        """Solar system names, for the system search autocomplete."""
+        res = history.solar_systems(client)
+        known = {r[0] for r in self.db.query("SELECT id FROM solar_systems")}
+        new = [i for i in res.data or [] if i not in known]
+        if new:
+            rows = [(n["id"], n["name"]) for n in universe.resolve_names(client, new)]
+            with self.db.connect() as conn:
+                conn.executemany("INSERT OR REPLACE INTO solar_systems VALUES (?, ?)", rows)
+        return None  # weekly is plenty: the list changes almost never
 
     def _sync_cost_indices(self, client: ESIClient) -> Optional[datetime]:
         res = history.industry_systems(client)

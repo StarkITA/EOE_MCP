@@ -1,25 +1,46 @@
 {% extends "base.html" %}
 {% from "_filters.html" import char_select %}
+{% from "_research_params.html" import research_params %}
 {% block title %}Blueprint · Industria{% endblock %}
 {% block content %}
-<div class="head"><div><h1>Industria</h1><div class="sub">Blueprint dei tuoi personaggi ({{ total }})</div></div>
+<div class="head"><div><h1>Industria</h1><div class="sub">Catalogo dei blueprint dei tuoi personaggi</div></div>
   <form class="filters" method="get">
     {{ char_select(chars, char) }}
-    <select name="kind"><option value="">BPO e BPC</option><option value="bpo" {{ 'selected' if kind == 'bpo' }}>Solo BPO</option><option value="bpc" {{ 'selected' if kind == 'bpc' }}>Solo BPC</option></select>
+    <select name="kind"><option value="">BPO e BPC</option><option value="bpo" {{ 'selected' if kind == 'bpo' }}>Con BPO</option><option value="bpc" {{ 'selected' if kind == 'bpc' }}>Solo BPC</option></select>
+    <label class="check"><input type="checkbox" name="todo" value="1" {{ 'checked' if todo }}> Da ricercare</label>
     <input type="search" name="q" value="{{ q }}" placeholder="Cerca…">
+    {% for k in ('runs', 'batch', 'min', 'rf', 'mf') %}<input type="hidden" name="{{ k }}" value="{{ params[k] }}">{% endfor %}
     <button type="submit">Filtra</button>
   </form>
 </div>
 {% include "_industry_tabs.html" %}
+<div class="grid g4">
+  <div class="tile"><div class="k">BPO</div><div class="v">{{ totals.bpo }}</div><div class="s">originali posseduti</div></div>
+  <div class="tile"><div class="k">BPC</div><div class="v">{{ totals.bpc }}</div><div class="s">copie</div></div>
+  <div class="tile"><div class="k">BPO da ricercare</div><div class="v accent">{{ totals.todo }}</div><div class="s">ME sotto il livello conveniente</div></div>
+  <div class="tile"><div class="k">Tempo di ricerca</div><div class="v">{{ fmt_dur(totals.todo_seconds) }}</div><div class="s">per portarli tutti alla ME consigliata</div></div>
+</div>
+<section class="panel">
+  <h2>Ipotesi per la ME consigliata</h2>
+  {{ research_params(params, facilities, {'char': char or '', 'kind': kind, 'q': q, 'todo': '1' if todo else ''}) }}
+  <p class="muted small">Una ME conviene se il risparmio di materiali sulle run previste supera il costo del job di ricerca e se il guadagno netto per ora di ricerca raggiunge il minimo. Prezzi medi CCP, skill a livello 5 (Metallurgy, Advanced Industry).</p>
+</section>
 <section class="panel">
   <div class="table-scroll"><table>
-    <tr><th></th><th>Blueprint</th><th>Tipo</th><th class="num">ME</th><th class="num">TE</th><th class="num">Run</th><th>Personaggio</th><th>Luogo</th></tr>
-    {% for r in rows %}{% set b = r.b %}
-    <tr><td class="icon"><img src="{{ IMAGE_SERVER }}/types/{{ b.type_id }}/bp{{ 'c' if not b.is_original }}?size=32" alt="" loading="lazy"></td>
-      <td>{{ r.name }}</td><td><span class="tag">{{ 'BPO' if b.is_original else 'BPC' }}</span></td>
-      <td class="num">{{ b.me }}</td><td class="num">{{ b.te }}</td><td class="num">{{ '∞' if b.runs < 0 else b.runs }}</td>
-      <td>{{ b.character_name }}</td><td class="muted">{{ b.location }}</td></tr>
-    {% else %}<tr><td colspan="8" class="muted">Nessun blueprint sincronizzato (serve lo scope esi-characters.read_blueprints.v1).</td></tr>{% endfor %}
+    <tr><th></th><th>Blueprint</th><th>BPO</th><th class="num">ME / TE</th><th>BPC</th><th class="num">ME consigliata</th><th class="num">Ricerca mancante</th><th>Personaggi</th><th></th></tr>
+    {% for r in rows %}{% set a = r.analysis %}
+    <tr>
+      <td class="icon"><img src="{{ IMAGE_SERVER }}/types/{{ r.type_id }}/bp{{ 'c' if not r.bpos }}?size=32" alt="" loading="lazy"></td>
+      <td><a href="/industria/blueprint/{{ r.type_id }}?{{ params|urlencode }}">{{ r.name }}</a>{% if r.activity == 'reaction' %} <span class="tag">Reazione</span>{% endif %}</td>
+      <td>{% if r.bpos %}{{ r.bpos|length }}{% else %}<span class="muted">—</span>{% endif %}</td>
+      <td class="num">{% if r.bpos %}{{ r.bpos[0].me }} / {{ r.bpos[0].te }}{% else %}<span class="muted">—</span>{% endif %}</td>
+      <td>{% if r.bpcs %}{{ r.bpcs|length }} · {{ r.bpc_runs }} run · migliore {{ r.bpcs[0].me }}/{{ r.bpcs[0].te }}{% else %}<span class="muted">—</span>{% endif %}</td>
+      <td class="num">{% if a %}{% if r.to_research %}<span class="status-pill warn">ME {{ a.recommended }}</span>{% else %}<span class="status-pill ok">ME {{ a.recommended }} ✓</span>{% endif %}{% else %}<span class="muted">—</span>{% endif %}</td>
+      <td class="num">{{ fmt_dur(r.todo_seconds) if r.to_research else '—' }}</td>
+      <td class="muted small">{{ r.characters|join(', ') }}</td>
+      <td class="num"><a class="btn" href="/industria/blueprint/{{ r.type_id }}?{{ params|urlencode }}">Dettaglio</a></td>
+    </tr>
+    {% else %}<tr><td colspan="9" class="muted">Nessun blueprint (serve lo scope esi-characters.read_blueprints.v1).</td></tr>{% endfor %}
   </table></div>
 </section>
 {% endblock %}

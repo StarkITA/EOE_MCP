@@ -497,8 +497,22 @@ characters, sync status, missing scopes, add/unlink, sync now).
   kind: manufacturing, capital manufacturing, supercapital manufacturing and
   reactions, shown only where the structure type can run them; a blank kind
   falls back to the manufacturing tax.
-- *Blueprint posseduti*: every BPO/BPC of every character, with ME/TE, runs and
-  location (containers resolved to their station or structure).
+- *Blueprint*: catalogue of every blueprint of every character, one row per
+  type: BPOs (best ME/TE, who has them), related BPCs (count, total runs, best
+  ME/TE), the **ME worth researching** and the research time still missing.
+  The detail page lists each BPO/BPC with its location and a level-by-level
+  ME research table: time, job cost, savings per run and over the expected
+  runs, net gain, payback runs and ISK per hour of research. A level is worth
+  it when it pays back over the expected runs and earns at least the minimum
+  ISK per research hour; the recommendation stops at the first level that
+  doesn't. Expected runs, runs per job, minimum ISK/h and the research and
+  manufacturing structures are editable. Research time uses the SDE rank,
+  Metallurgy 5 and Advanced Industry 5, the engineering complex hull bonus
+  and research rigs; job cost = ME research cost index + tax + SCC 4% on
+  0.02 x EIV per level step (EVE University formulas).
+- The system field of the structure search and the product field of a
+  project autocomplete (solar system names synced weekly from ESI; products
+  from the SDE).
 
 Needs the scope `esi-characters.read_blueprints.v1` (in the default scopes).
 System cost indices are refreshed hourly from ESI. The SDE is downloaded on
