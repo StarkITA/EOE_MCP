@@ -39,3 +39,11 @@ def test_fetch_identity():
     assert (ident.corporation_name, ident.alliance_name) == ("Corp", "Alliance")
     broken = fetch_identity(BrokenClient(), 90000001, "Pilot")
     assert broken.character_name == "Pilot" and broken.corporation_id is None
+
+
+def test_success_page_links():
+    ident = LoginIdentity(90000001, "Pilot", 98000001, "Corp")
+    page = render_success(ident, add_url="/login", dashboard_url="https://dash.example")
+    assert 'href="/login"' in page and "Add another character" in page
+    assert 'href="https://dash.example"' in page and "Open the dashboard" in page
+    assert "Add another character" not in render_success(ident)

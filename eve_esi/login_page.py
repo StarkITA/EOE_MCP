@@ -122,7 +122,13 @@ button {
   text-transform: uppercase; letter-spacing: 0.16em; font-weight: 600;
   clip-path: polygon(0 0, calc(100% - 10px) 0, 100% 10px, 100% 100%, 10px 100%, 0 calc(100% - 10px));
 }
-button:hover { filter: brightness(1.1); }
+button:hover, a.button:hover { filter: brightness(1.1); }
+a.button { display: inline-block; text-decoration: none; cursor: pointer; border: 1px solid var(--accent);
+  color: #0b0e12; background: linear-gradient(180deg, #e6b65a, var(--accent)); padding: 11px 26px;
+  font-size: 13px; text-transform: uppercase; letter-spacing: 0.16em; font-weight: 600;
+  clip-path: polygon(0 0, calc(100% - 10px) 0, 100% 10px, 100% 100%, 10px 100%, 0 calc(100% - 10px)); }
+a.button.ghost { background: transparent; color: var(--accent); }
+.actions { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 24px; }
 .error-box { border-left: 3px solid var(--err); background: rgba(208, 87, 75, 0.08);
              padding: 12px 14px; font-family: Consolas, "Courier New", monospace; font-size: 13px;
              overflow-wrap: anywhere; }
@@ -152,7 +158,17 @@ def _org_row(label: str, kind: str, org_id: Optional[int], name: Optional[str]) 
             f'<div class="value">{escape(name or str(org_id))}</div></div></div>')
 
 
-def render_success(ident: LoginIdentity) -> str:
+def _actions(add_url: Optional[str], dashboard_url: Optional[str]) -> str:
+    links = []
+    if add_url:
+        links.append(f'<a class="button" href="{escape(add_url, quote=True)}">Add another character</a>')
+    if dashboard_url:
+        links.append(f'<a class="button ghost" href="{escape(dashboard_url, quote=True)}">Open the dashboard</a>')
+    return f'<div class="actions">{"".join(links)}</div>' if links else ""
+
+
+def render_success(ident: LoginIdentity, add_url: Optional[str] = None,
+                   dashboard_url: Optional[str] = None) -> str:
     portrait = f"{IMAGE_SERVER}/characters/{int(ident.character_id)}/portrait?size=256"
     body = f"""
 <div class="bar"><span class="dot"></span>EVE SSO &middot; Authorization complete</div>
@@ -167,6 +183,7 @@ def render_success(ident: LoginIdentity) -> str:
       {_org_row("Alliance", "alliances", ident.alliance_id, ident.alliance_name)}
     </div>
   </div>
+  {_actions(add_url, dashboard_url)}
   <div class="footer">
     <span>Character ID <span class="accent">{int(ident.character_id)}</span></span>
     <span>You can close this window.</span>
@@ -175,22 +192,40 @@ def render_success(ident: LoginIdentity) -> str:
     return _page(f"Linked: {ident.character_name}", body)
 
 
-def render_error(message: str, hint: str = "Ask your assistant for a new login link and try again.") -> str:
+def render_error(message: str, hint: str = "Ask your assistant for a new login link and try again.",
+                 retry_url: Optional[str] = None) -> str:
     body = f"""
 <div class="bar"><span class="dot err"></span>EVE SSO &middot; Authorization failed</div>
 <div class="content">
   <h1>Login failed</h1>
   <p class="sub">{escape(hint)}</p>
   <div class="error-box">{escape(message)}</div>
+  {_actions(retry_url, None).replace("Add another character", "Try again")}
   <div class="footer"><span>No character was added.</span><span>You can close this window.</span></div>
 </div>"""
     return _page("Login failed", body)
 
 
 
-def render_login_form(error: Optional[str] = None) -> str:
-    """Form asking for the server's access key before starting an SSO login."""
+def render_login_form(error: Optional[str] = None, remembered: bool = False) -> str:
+    """Form asking for the server's access key before starting an SSO login.
+
+    remembered: the key was entered recently in this browser (signed cookie),
+    so only the EVE login button is shown.
+    """
     err = f'<div class="error-box">{escape(error)}</div>' if error else ""
+    if remembered:
+        body = f"""
+<div class="bar"><span class="dot"></span>EVE SSO &middot; Add a character</div>
+<div class="content">
+  <h1>Link a pilot</h1>
+  <p class="sub">Log in with EVE Online to add or re-authorize a character. Pick a different
+  character on the EVE login page to add another one.</p>
+  {err}
+  <form method="post" action=""><button type="submit">Log in with EVE Online</button></form>
+  <div class="footer"><span>Tokens are stored only on this server.</span><span></span></div>
+</div>"""
+        return _page("Link a pilot", body)
     body = f"""
 <div class="bar"><span class="dot{' err' if error else ''}"></span>EVE SSO &middot; Add a character</div>
 <div class="content">
