@@ -11,6 +11,7 @@ import html
 import json
 import sys
 import time
+from pathlib import Path
 from typing import Any
 
 from mcp.server.fastmcp import FastMCP
@@ -143,7 +144,10 @@ def start_character_login() -> str:
         return json.dumps({"error": "Browser login from the assistant needs the HTTP transport. "
                                     "Run `eve-esi login` on the server instead."})
     from eve_esi.auth import EVEAuth
-    config = _get_config()
+    try:
+        config = _get_config()
+    except ValueError as e:
+        return json.dumps({"error": f"EVE SSO is not configured: {e}"})
     url = _pending_logins.start(EVEAuth(config))
     out = {"login_url": url, "expires_in_minutes": _pending_logins.ttl // 60,
            "callback_url": config.eve_sso.callback_url}
@@ -428,7 +432,7 @@ def check_item_price(
         10000042 = Metropolis (Hek)
         10000030 = Heimatar (Rens)
     """
-    client = _get_client()
+    client = _get_public_client()
     orders = market.get_market_orders_region(client, region_id, type_id)
 
     buy_orders = [o for o in orders if o.get("is_buy_order")]
@@ -487,7 +491,7 @@ def get_industry_jobs_list(
 def lookup_item_type(type_id: int) -> str:
     """Look up detailed information about an EVE item type by its type ID.
     Returns name, description, attributes, group, etc."""
-    client = _get_client()
+    client = _get_public_client()
     info = universe.get_type_info(client, type_id)
     return json.dumps(info, indent=2)
 
@@ -495,7 +499,7 @@ def lookup_item_type(type_id: int) -> str:
 @mcp.tool()
 def search_item_type(name: str) -> str:
     """Search for an EVE item type by name. Returns matching type IDs and names."""
-    client = _get_client()
+    client = _get_public_client()
     results = universe.resolve_ids(client, [name])
     return json.dumps(results, indent=2)
 
@@ -503,7 +507,7 @@ def search_item_type(name: str) -> str:
 @mcp.tool()
 def lookup_solar_system(system_id: int) -> str:
     """Look up information about a solar system by its ID."""
-    client = _get_client()
+    client = _get_public_client()
     info = universe.get_system_info(client, system_id)
     return json.dumps(info, indent=2)
 
@@ -512,7 +516,7 @@ def lookup_solar_system(system_id: int) -> str:
 def resolve_eve_names(ids: list[int]) -> str:
     """Resolve EVE IDs to names. Works for characters, corporations, alliances,
     types, systems, stations, etc."""
-    client = _get_client()
+    client = _get_public_client()
     names = universe.resolve_names(client, ids)
     return json.dumps(names, indent=2)
 
@@ -567,7 +571,7 @@ def plan_route(
         end: Return-to system (defaults to start).
         flag: 'shortest', 'secure', or 'insecure'.
     """
-    client = _get_client()
+    client = _get_public_client()
     result = navigation.plan_multi_stop_route(client, systems, start=start, end=end, flag=flag)
     return json.dumps(result, indent=2)
 
@@ -631,7 +635,7 @@ def get_ship_fit_stats(eft_text: str) -> str:
             Mining Laser Upgrade II
             ...
     """
-    client = _get_client()
+    client = _get_public_client()
     result = fitting_analysis.get_fit_stats(client, eft_text)
     return json.dumps(result, indent=2)
 
@@ -647,7 +651,7 @@ def compare_ship_fits(eft_text_a: str, eft_text_b: str) -> str:
         eft_text_a: First fitting in EFT format.
         eft_text_b: Second fitting in EFT format.
     """
-    client = _get_client()
+    client = _get_public_client()
     result = fitting_analysis.compare_fits(client, eft_text_a, eft_text_b)
     return json.dumps(result, indent=2)
 
@@ -663,7 +667,7 @@ def get_fit_required_skills(eft_text: str) -> str:
     Args:
         eft_text: Ship fitting in EFT format.
     """
-    client = _get_client()
+    client = _get_public_client()
     result = fitting_analysis.get_fit_required_skills(client, eft_text)
     return json.dumps(result, indent=2)
 
@@ -832,11 +836,14 @@ def _get_facility_store() -> FacilityStore:
 
 
 def _get_public_client() -> ESIClient:
-    """Client for public endpoints; works even with no logged-in character."""
+    """Client for public endpoints; works without config.yaml or logged-in characters."""
     try:
         return _get_client()
-    except RuntimeError:
-        return ESIClient(_get_config())
+    except (RuntimeError, ValueError):
+        try:
+            return ESIClient(_get_config())
+        except ValueError:
+            return ESIClient(None)
 
 
 def _cached(key: str, loader: Any) -> Any:
@@ -1178,6 +1185,17 @@ def main():
     except ValueError as e:
         print(f"Error: {e}", file=sys.stderr)
         sys.exit(2)
+
+    try:
+        _get_config()
+    except ValueError:
+        print(
+            "WARNING: no config.yaml found (looked in the working directory, "
+            f"{Path.cwd()}) and EVE_CLIENT_ID is not set. Public tools (industry "
+            "calculations, prices, universe lookups) work; character tools and "
+            "login need the EVE SSO config.",
+            file=sys.stderr,
+        )
 
     if settings.transport == "stdio":
         mcp.run(transport="stdio")

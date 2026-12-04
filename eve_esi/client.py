@@ -22,9 +22,10 @@ class ESIError(Exception):
 class ESIClient:
     """EVE ESI API client with automatic token refresh."""
 
-    def __init__(self, config: AppConfig, character_id: Optional[int] = None):
+    def __init__(self, config: Optional[AppConfig], character_id: Optional[int] = None):
+        """``config`` may be None for a public-only client (no SSO configured)."""
         self.config = config
-        self.auth = EVEAuth(config)
+        self.auth = EVEAuth(config) if config is not None else None
         self._character_id = character_id
         self._session = requests.Session()
         self._session.headers.update({
@@ -35,6 +36,8 @@ class ESIClient:
     @property
     def character_id(self) -> int:
         if self._character_id is None:
+            if self.auth is None:
+                raise RuntimeError("No EVE SSO config: character endpoints are unavailable.")
             chars = self.auth.list_characters()
             if not chars:
                 raise RuntimeError("No authenticated characters. Run login first.")
@@ -48,6 +51,8 @@ class ESIClient:
 
     def _get_token(self) -> TokenData:
         """Get a valid token for the current character."""
+        if self.auth is None:
+            raise RuntimeError("No EVE SSO config: authenticated endpoints are unavailable.")
         token = self.auth.get_valid_token(self.character_id)
         if token is None:
             raise RuntimeError(
