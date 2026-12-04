@@ -22,6 +22,12 @@ dev = [
 eve-esi = "cli:main"
 eve-mcp = "mcp_server:main"
 
+[tool.setuptools]
+py-modules = ["cli", "mcp_server"]
+
+[tool.setuptools.packages.find]
+include = ["eve_esi*"]
+
 [build-system]
 requires = ["setuptools>=68.0"]
 build-backend = "setuptools.build_meta"
