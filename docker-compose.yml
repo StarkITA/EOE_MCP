@@ -1,0 +1,26 @@
+# Usage:
+#   docker compose build
+#   docker compose run --rm --service-ports eve-mcp eve-esi login   # once per character
+#   docker compose run --rm -T eve-mcp                              # MCP over stdio
+#   docker compose up eve-mcp-sse                                   # optional: SSE on :8000
+#
+# Persistent data (config.yaml, tokens.json, facilities.json, sde_cache/) is
+# stored in ./data on the host.
+services:
+  eve-mcp:
+    build: .
+    image: eoe-mcp
+    stdin_open: true
+    volumes:
+      - ./data:/data
+    ports:
+      - "8182:8182"   # SSO callback, used only by `eve-esi login`
+
+  eve-mcp-sse:
+    image: eoe-mcp
+    profiles: ["sse"]
+    command: ["eve-mcp", "--transport", "sse"]
+    volumes:
+      - ./data:/data
+    ports:
+      - "127.0.0.1:8000:8000"

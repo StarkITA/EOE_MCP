@@ -16,6 +16,7 @@ This is a Python package that interfaces with the EVE Online ESI API via OAuth2 
   - `sde.py` - Downloads/caches CCP's Static Data Export (blueprints, types, groups, dogma) in `sde_cache/`
   - `facilities.py` - Saved industry facility profiles (structure, system, rigs, tax) in `facilities.json`
   - `industry_calc.py` - Pure industry formulas: materials (ME), time (TE/skills), job cost, profit
+- `Dockerfile`, `docker-compose.yml` - Container setup; persistent files (config, tokens, facilities, SDE cache) live in the `/data` volume, which is the working directory
 - `tests/` - pytest suite (`python -m pytest`); SDE fixtures in `tests/fixtures/sde/`
 
 ## Scripts Folder

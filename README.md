@@ -236,6 +236,107 @@ claude mcp list
 
 ---
 
+## Running with Docker
+
+You can run the server in a container instead of installing Python on the host. The image holds the code; everything that must persist lives in a host folder mounted at `/data`:
+
+| File in `/data` | Purpose |
+|---|---|
+| `config.yaml` | Your EVE application credentials (you create it) |
+| `tokens.json` | Character tokens, written by `eve-esi login` |
+| `facilities.json` | Industry facility profiles |
+| `sde_cache/` | Static Data Export download |
+
+### 1. Build the image
+
+```bash
+git clone https://github.com/<you>/EOE_MCP.git
+cd EOE_MCP
+docker build -t eoe-mcp .
+```
+
+### 2. Create the data folder and config
+
+```bash
+mkdir data
+cp config.example.yaml data/config.yaml
+# edit data/config.yaml: client_id (and client_secret if your app has one)
+```
+
+Keep `callback_url: "http://localhost:8182/callback"`, the same URL registered in your EVE application.
+
+> **Linux:** the container runs as UID 1000. If your user has a different UID, either `chown 1000:1000 data` or add `--user "$(id -u):$(id -g)"` to every `docker run` below. Docker Desktop on Windows/macOS needs nothing.
+
+### 3. Log in each character
+
+Run once per character. The login callback server listens inside the container on port 8182, so publish that port:
+
+```bash
+docker run -it --rm -p 8182:8182 -v "$PWD/data:/data" eoe-mcp eve-esi login
+```
+
+The container can't open your browser, so copy the URL it prints into the browser on your host, log in, and pick the character. EVE redirects to `localhost:8182`, which reaches the container, and the token is saved in `data/tokens.json`. Repeat for each character, then check them with:
+
+```bash
+docker run --rm -v "$PWD/data:/data" eoe-mcp eve-esi chars
+```
+
+### 4. Connect your AI client
+
+MCP clients start the server themselves and talk to it over stdin/stdout, so the client runs `docker run -i` instead of `python`. Use the **absolute** path of your data folder.
+
+**Claude Desktop / Cursor** (`claude_desktop_config.json` or `.cursor/mcp.json`):
+
+```json
+{
+  "mcpServers": {
+    "eve-esi": {
+      "command": "docker",
+      "args": ["run", "-i", "--rm", "-v", "/absolute/path/to/EOE_MCP/data:/data", "eoe-mcp"]
+    }
+  }
+}
+```
+
+On Windows use a path like `C:/Users/you/EOE_MCP/data:/data`.
+
+**Claude Code:**
+
+```bash
+claude mcp add eve-esi -- docker run -i --rm -v /absolute/path/to/EOE_MCP/data:/data eoe-mcp
+```
+
+Use `-i` without `-t`: a TTY would corrupt the MCP stream. Don't publish port 8182 here, only during login.
+
+### Docker Compose
+
+`docker-compose.yml` does the same with `./data` as the data folder:
+
+```bash
+docker compose build
+docker compose run --rm --service-ports eve-mcp eve-esi login   # once per character
+docker compose run --rm -T eve-mcp                              # MCP over stdio (what a client runs)
+```
+
+For an MCP client, use `"command": "docker"` with `"args": ["compose", "-f", "/absolute/path/to/EOE_MCP/docker-compose.yml", "run", "--rm", "-T", "eve-mcp"]`.
+
+To serve over SSE instead of stdio, for clients that connect by URL:
+
+```bash
+docker compose --profile sse up eve-mcp-sse    # http://localhost:8000/sse
+```
+
+### Updating
+
+```bash
+git pull
+docker build -t eoe-mcp .
+```
+
+Your data folder is untouched. The SDE inside it updates itself (see the [Industry Guide](#industry-guide)).
+
+---
+
 ## Available MCP Tools
 
 ```mermaid
@@ -448,7 +549,7 @@ None of the industry tools need a logged-in character: without one, skills are a
 
 ### 1. Setup
 
-Nothing extra to install beyond the normal [Installation](#installation). To run the tests as well:
+Nothing extra to install beyond the normal [Installation](#installation) or [Docker](#running-with-docker) setup. With Docker, `facilities.json` and `sde_cache/` are created in your data folder. To run the tests as well:
 
 ```bash
 pip install -e ".[dev]"
@@ -463,7 +564,7 @@ Optional environment variables:
 | `EVE_SDE_BASE_URL` | `https://sde.evetech.net` | SDE server (change only for a mirror) |
 | `EVE_FACILITIES_PATH` | `facilities.json` | Where facility profiles are stored |
 
-Relative paths are resolved from the directory the MCP server is started in. If your AI client starts the server from another directory, set absolute paths.
+Relative paths are resolved from the directory the MCP server is started in (`/data` in Docker). If your AI client starts the server from another directory, set absolute paths.
 
 ### 2. The SDE: first run and updates
 
@@ -704,6 +805,9 @@ eve-esi-tool/
 ├── config.example.yaml    # Config template
 ├── config.yaml            # Your config (not committed)
 ├── tokens.json            # OAuth tokens (not committed)
+├── Dockerfile             # Container image (data in /data)
+├── docker-compose.yml     # Compose setup with ./data volume
+├── tests/                 # pytest suite
 ├── scripts/               # Temporary/ad-hoc scripts (auto-cleaned)
 ├── eve_esi/
 │   ├── auth.py            # OAuth2 SSO + PKCE flow + token storage

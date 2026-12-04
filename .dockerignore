@@ -1,0 +1,17 @@
+.git
+.augment
+**/__pycache__
+*.pyc
+.venv
+venv
+env
+.pytest_cache
+tests
+scripts
+data
+sde_cache
+config.yaml
+tokens.json
+facilities.json
+*.token
+.env
