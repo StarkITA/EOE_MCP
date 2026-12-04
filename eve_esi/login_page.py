@@ -109,6 +109,20 @@ h1 {
   font-size: 13px; color: var(--muted); display: flex; justify-content: space-between; gap: 12px;
 }
 .accent { color: var(--accent); }
+form { display: flex; flex-direction: column; gap: 14px; }
+label { font-size: 11px; text-transform: uppercase; letter-spacing: 0.16em; color: var(--muted); }
+input[type=password] {
+  background: #0b0e12; border: 1px solid var(--line); color: var(--text); padding: 12px 14px;
+  font-size: 15px; outline: none;
+}
+input[type=password]:focus { border-color: var(--accent-dim); box-shadow: 0 0 0 1px var(--accent-dim); }
+button {
+  align-self: flex-start; cursor: pointer; border: 1px solid var(--accent); color: #0b0e12;
+  background: linear-gradient(180deg, #e6b65a, var(--accent)); padding: 11px 26px; font-size: 13px;
+  text-transform: uppercase; letter-spacing: 0.16em; font-weight: 600;
+  clip-path: polygon(0 0, calc(100% - 10px) 0, 100% 10px, 100% 100%, 10px 100%, 0 calc(100% - 10px));
+}
+button:hover { filter: brightness(1.1); }
 .error-box { border-left: 3px solid var(--err); background: rgba(208, 87, 75, 0.08);
              padding: 12px 14px; font-family: Consolas, "Courier New", monospace; font-size: 13px;
              overflow-wrap: anywhere; }
@@ -172,3 +186,23 @@ def render_error(message: str, hint: str = "Ask your assistant for a new login l
 </div>"""
     return _page("Login failed", body)
 
+
+
+def render_login_form(error: Optional[str] = None) -> str:
+    """Form asking for the server's access key before starting an SSO login."""
+    err = f'<div class="error-box">{escape(error)}</div>' if error else ""
+    body = f"""
+<div class="bar"><span class="dot{' err' if error else ''}"></span>EVE SSO &middot; Add a character</div>
+<div class="content">
+  <h1>Link a pilot</h1>
+  <p class="sub">Enter this server's access key, then log in with EVE Online to add or
+  re-authorize a character.</p>
+  {err}
+  <form method="post" action="">
+    <label for="key">Access key</label>
+    <input id="key" name="key" type="password" autocomplete="current-password" required autofocus>
+    <button type="submit">Log in with EVE Online</button>
+  </form>
+  <div class="footer"><span>Tokens are stored only on this server.</span><span></span></div>
+</div>"""
+    return _page("Link a pilot", body)

@@ -110,3 +110,33 @@ def test_sso_callback_route(tmp_path, monkeypatch):
         assert client.get("/cb?error=access_denied").status_code == 400
     finally:
         mcp_server.mcp._custom_starlette_routes[:] = before
+
+
+def _login_client(monkeypatch, key):
+    import mcp_server
+    from eve_esi.config import AppConfig, SSOConfig
+
+    before = list(mcp_server.mcp._custom_starlette_routes)
+    mcp_server._register_http_routes("/callback", key)
+    routes = mcp_server.mcp._custom_starlette_routes[len(before):]
+    mcp_server.mcp._custom_starlette_routes[:] = before
+    cfg = AppConfig(eve_sso=SSOConfig(client_id="abc", callback_url="https://eve.example.com/callback"))
+    monkeypatch.setattr(mcp_server, "_get_config", lambda: cfg)
+    return TestClient(Starlette(routes=routes), follow_redirects=False)
+
+
+def test_login_page_requires_key(monkeypatch):
+    client = _login_client(monkeypatch, "s3cret")
+    page = client.get("/login")
+    assert page.status_code == 200 and 'name="key"' in page.text
+    bad = client.post("/login", data={"key": "nope"})
+    assert bad.status_code == 401 and "Wrong access key" in bad.text
+    ok = client.post("/login", data={"key": "s3cret"})
+    assert ok.status_code == 303
+    assert ok.headers["location"].startswith("https://login.eveonline.com/v2/oauth/authorize")
+    assert "redirect_uri=https%3A%2F%2Feve.example.com%2Fcallback" in ok.headers["location"]
+
+
+def test_login_page_without_key_redirects(monkeypatch):
+    client = _login_client(monkeypatch, None)
+    assert client.get("/login").status_code == 303

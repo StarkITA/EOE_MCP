@@ -262,7 +262,7 @@ HTTP settings (flags win over environment variables):
 | `EVE_MCP_ALLOWED_ORIGINS` | | none | Allowed `Origin` values when `EVE_MCP_ALLOWED_HOSTS` is set (browser clients) |
 | `EVE_MCP_CALLBACK_PATH` | | path of `callback_url` | Path of the SSO callback route, if the proxy rewrites paths |
 
-Besides the MCP endpoint, the HTTP server serves `GET /health` and the SSO callback (see below). Neither requires the token.
+Besides the MCP endpoint, the HTTP server serves `GET /health`, the browser login page `/login` (protected by the access key, see below) and the SSO callback. None of them require the bearer header.
 
 ### Authentication
 
@@ -364,7 +364,11 @@ Then set `EVE_MCP_ALLOWED_HOSTS=eve.example.com` in `.env` and restart, so reque
 
 **4. Add your characters**
 
-Once the server is reachable at its public URL, ask your assistant:
+The simplest way is the login page: open `https://eve.example.com/login` in a browser, enter the access key (your `EVE_MCP_AUTH_TOKEN`), then log in with EVE Online and pick the character. The confirmation page shows the character's portrait, corporation and alliance. Repeat for each character.
+
+The access key is there because `/login` is reachable from the internet: without it, anyone could link their own characters to your server. If `EVE_MCP_ALLOW_NO_AUTH=1` (your proxy authenticates), the page skips the key and starts the login directly, so **protect `/login` on the proxy** while leaving the callback path open.
+
+You can also ask your assistant:
 
 > *"Add a new EVE character"*
 
@@ -547,7 +551,8 @@ mindmap
 |---|---|
 | `sde_status` / `sde_update` | Local copy of CCP's Static Data Export (auto-downloaded, checked daily) |
 | `find_blueprint` | Base materials, products and time of a blueprint |
-| `save_industry_facility` | Save a facility profile: structure type, system, rigs, industry tax |
+| `list_structures` | Player structures (Raitaru, Azbel, Sotiyo, Athanor, Tatara, citadels...) and NPC stations in a system, with type, owner and services |
+| `save_industry_facility` | Save a facility profile: structure type, system, rigs, industry tax (or fill system and type from a `structure_id`) |
 | `list_industry_facilities` / `delete_industry_facility` | Manage saved facility profiles |
 | `get_system_cost_index` | Industry cost indices of a solar system |
 | `calculate_industry_job` | Materials, time, job cost and optional profit of a manufacturing or reaction job |
@@ -701,6 +706,31 @@ The first industry tool you call downloads the SDE tables it needs (`blueprints`
 
 A profile describes one place where you install jobs. Save it once, then refer to it by name.
 
+#### Finding structures
+
+> *"Which structures are there in 5LJ-MD?"*
+
+`list_structures` lists the player structures and NPC stations in a system. ESI has no "structures in a system" endpoint and only shows a structure to characters with docking access, so it collects candidates from what your character can see:
+
+| Source | Needs |
+|---|---|
+| Structure search by name (structure names start with the system name) | Scope `esi-search.search_structures.v1` |
+| Facilities of the character's industry jobs, including completed ones | `esi-industry.read_character_jobs.v1` |
+| Locations of the character's assets | `esi-assets.read_assets.v1` |
+| The corporation's own structures, with their services | `esi-corporations.read_structures.v1` and the Station Manager role |
+
+Each result has `structure_id`, `name`, `type_name`, `structure_type` (the key used by facility profiles, or `null` for types without industry bonuses), `owner_name`, `found_via`, `accessible_by`, `services` (corporation structures only) and `facility_profile` if you already saved one. Pass `all_characters=true` to combine what all your characters can see. Structure details are cached for 24 hours.
+
+> The two structure scopes were added in this version. Add them to `scopes` in your `config.yaml` and to your application on developers.eveonline.com, then log your characters in again.
+
+Then save the one you use, in one step:
+
+> *"Save the Raitaru '5LJ-MD - Factory' as 'Home', 1% tax, with these rigs: ..."*
+
+With `structure_id`, the system, its security and the structure type are filled in from ESI. Rigs and tax are still yours to give, because ESI doesn't expose them.
+
+#### Saving by hand
+
 > *"Save my Raitaru in Amamake as 'Home Raitaru', 1% tax, with the Standup M-Set Basic Small Ship Manufacturing Material Efficiency I and Time Efficiency I rigs"*
 
 This calls `save_industry_facility`, which:
@@ -714,11 +744,12 @@ Parameters:
 | Parameter | Meaning |
 |---|---|
 | `name` | Profile name, case-insensitive when used later |
-| `solar_system` | System name or ID |
-| `structure_type` | `npc_station`, `raitaru`, `azbel`, `sotiyo`, `astrahus`, `fortizar`, `keepstar`, `athanor`, `tatara` |
+| `solar_system` | System name or ID (optional with `structure_id`) |
+| `structure_type` | `npc_station`, `raitaru`, `azbel`, `sotiyo`, `astrahus`, `fortizar`, `keepstar`, `athanor`, `tatara` (optional with `structure_id`) |
 | `tax_rate` | Industry tax in percent, as set by the structure owner (NPC stations: `0.25`) |
 | `rigs` | Full rig names as shown in game. Names not found in the SDE are kept, with bonuses guessed from the name, and the reply carries a warning |
-| `structure_id`, `notes` | For your reference only |
+| `structure_id` | Player structure ID (from `list_structures`) or NPC station ID: fills system and type |
+| `notes` | Free text (defaults to the structure name) |
 
 Use `list_industry_facilities` to see them and `delete_industry_facility` to remove one.
 
@@ -964,7 +995,9 @@ eve-esi-tool/
 | `esi-location.read_location.v1` | `get_character_location`, `get_character_status`, `get_all_characters_status` |
 | `esi-location.read_ship_type.v1` | `get_character_ship`, `get_character_status`, `get_all_characters_status` |
 | `esi-contracts.read_character_contracts.v1` | Future: contract tools |
-| `esi-universe.read_structures.v1` | Asset locations in player structures |
+| `esi-universe.read_structures.v1` | Asset locations in player structures, `list_structures` |
+| `esi-search.search_structures.v1` | `list_structures` (find structures you can dock at) |
+| `esi-corporations.read_structures.v1` | `list_structures` (corporation structures and services; Station Manager role) |
 
 > **Note:** Fitting analysis tools (`get_ship_fit_stats`, `compare_ship_fits`, `get_fit_required_skills`) universe/navigation tools (`plan_route`, `lookup_item_type`, etc.) and industry calculation tools use **public ESI endpoints** and don't require any scopes.
 
