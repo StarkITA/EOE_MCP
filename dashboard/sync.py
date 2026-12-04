@@ -32,6 +32,8 @@ SCOPE_ASSETS = "esi-assets.read_assets.v1"
 SCOPE_ORDERS = "esi-markets.read_character_orders.v1"
 SCOPE_MINING = "esi-industry.read_character_mining.v1"
 SCOPE_STRUCTURES = "esi-universe.read_structures.v1"
+SCOPE_CONTRACTS = "esi-contracts.read_character_contracts.v1"
+ITEMS_PER_PASS = 50  # contract item lookups per character per pass
 
 
 @dataclass(frozen=True)
@@ -49,6 +51,7 @@ DATASETS: list[Dataset] = [
     Dataset("orders", "Ordini di mercato", SCOPE_ORDERS, 20 * 60),
     Dataset("assets", "Asset", SCOPE_ASSETS, 60 * 60),
     Dataset("mining", "Mining ledger", SCOPE_MINING, 60 * 60),
+    Dataset("contracts", "Contratti", SCOPE_CONTRACTS, 30 * 60),
 ]
 DATASET_BY_NAME = {d.name: d for d in DATASETS}
 PRICES_INTERVAL = 6 * 3600
@@ -345,6 +348,45 @@ class Syncer:
             )
         return res.expires
 
+    def _sync_contracts(self, client: ESIClient, char_id: int) -> Optional[datetime]:
+        res = history.contracts(client)
+        cols = ("type", "status", "title", "issuer_id", "issuer_corporation_id", "assignee_id",
+                "acceptor_id", "for_corporation", "availability", "date_issued",
+                "date_accepted", "date_completed", "date_expired", "price", "reward",
+                "collateral", "buyout", "volume", "start_location_id", "end_location_id")
+        with self.db.connect() as conn:
+            for c in res.data or []:
+                values = [c.get(k) for k in cols]
+                values[cols.index("for_corporation")] = int(bool(c.get("for_corporation")))
+                conn.execute(
+                    f"""INSERT INTO contracts(contract_id, character_id, {", ".join(cols)})
+                        VALUES (?, ?, {", ".join("?" * len(cols))})
+                        ON CONFLICT(contract_id) DO UPDATE SET
+                        {", ".join(f"{k} = excluded.{k}" for k in cols)}""",
+                    [c["contract_id"], char_id, *values])
+        # Items never change: fetch once per contract (item exchanges and auctions).
+        todo = self.db.query(
+            """SELECT contract_id FROM contracts WHERE character_id = ? AND items_fetched = 0
+               AND type IN ('item_exchange', 'auction') ORDER BY date_issued DESC LIMIT ?""",
+            (char_id, ITEMS_PER_PASS))
+        for row in todo:
+            try:
+                items = history.contract_items(client, row["contract_id"]).data or []
+            except ESIError as e:
+                if e.status_code not in (403, 404):
+                    raise
+                items = []  # deleted or not visible any more
+            with self.db.connect() as conn:
+                conn.executemany(
+                    """INSERT OR REPLACE INTO contract_items(contract_id, record_id, type_id,
+                       quantity, is_included, is_singleton) VALUES (?, ?, ?, ?, ?, ?)""",
+                    [(row["contract_id"], i["record_id"], i["type_id"], i["quantity"],
+                      int(bool(i.get("is_included"))), int(bool(i.get("is_singleton"))))
+                     for i in items])
+                conn.execute("UPDATE contracts SET items_fetched = 1 WHERE contract_id = ?",
+                             (row["contract_id"],))
+        return res.expires
+
     def _update_assets_value(self, char_id: int) -> None:
         value = self.db.scalar(
             """SELECT SUM(a.quantity * COALESCE(p.average_price, p.adjusted_price, 0))
@@ -374,6 +416,13 @@ class Syncer:
                    WHERE location_id NOT IN (SELECT item_id FROM assets)
                  UNION SELECT corporation_id FROM characters
                  UNION SELECT alliance_id FROM characters
+                 UNION SELECT type_id FROM contract_items
+                 UNION SELECT issuer_id FROM contracts UNION SELECT acceptor_id FROM contracts
+                 UNION SELECT assignee_id FROM contracts
+                 UNION SELECT start_location_id FROM contracts
+                 UNION SELECT end_location_id FROM contracts
+                 UNION SELECT first_party_id FROM journal WHERE category = 'Contratti'
+                 UNION SELECT second_party_id FROM journal WHERE category = 'Contratti'
                ) WHERE id IS NOT NULL AND id NOT IN (SELECT id FROM names)""")]
         structures = [i for i in missing if is_structure(i)]
         plain = [i for i in missing if not is_structure(i) and i < 2_147_483_647]

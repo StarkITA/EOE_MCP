@@ -29,7 +29,7 @@
 <section class="panel">
   <div class="panel-head">
     <div><h2>{{ 'Tutte le attività' if tab == 'Tutto' else tab }}</h2>
-      <div class="muted">Entrate del mese · {{ ym|month_label }} · uscite {{ ov.expenses|isk }} ISK · netto {{ (t.total - ov.expenses)|isk }} ISK</div></div>
+      <div class="muted">{% if tab == 'Contratti' %}<a href="/contratti?month={{ ym }}">Dettaglio per contratto ›</a> · {% endif %}Entrate del mese · {{ ym|month_label }} · uscite {{ ov.expenses|isk }} ISK · netto {{ (t.total - ov.expenses)|isk }} ISK</div></div>
     <div class="hero">{{ t.total|isk }} ISK</div>
   </div>
 

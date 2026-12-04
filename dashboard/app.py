@@ -327,6 +327,18 @@ def create_app(
         return render(request, "market.html", ym=ym, char=char, **data)
 
     @page
+    async def contracts(request: Request) -> Response:
+        qp = request.query_params
+        ym = queries.valid_month(qp.get("month"))
+        char = _int(qp.get("char"))
+
+        def build() -> dict:
+            return {"months": queries.available_months(db), "chars": queries.characters(db),
+                    "cv": queries.contract_view(db, ym, char)}
+        data = await anyio.to_thread.run_sync(build)
+        return render(request, "contracts.html", ym=ym, char=char, **data)
+
+    @page
     async def assets(request: Request) -> Response:
         qp = request.query_params
         char = _int(qp.get("char"))
@@ -393,6 +405,7 @@ def create_app(
         Route("/", overview),
         Route("/finanze", finance),
         Route("/mercato", market),
+        Route("/contratti", contracts),
         Route("/asset", assets),
         Route("/personaggi", characters_page),
         Route("/personaggi/aggiungi", add_character, methods=["POST"]),

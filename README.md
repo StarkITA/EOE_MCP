@@ -475,15 +475,16 @@ two processes (file lock on `tokens.json`).
 activity, donuts by source and by character, daily income, wealth over 90
 days; tabs per activity), Finanze (12-month income vs expenses, per-category
 table, paginated wallet journal with filters), Mercato (sales, buys, fees, top
-items, open orders, recent transactions), Asset (value by character and by
+items, open orders, recent transactions), Contratti (ISK per contract: type,
+counterparty, items given/asked, linked journal entries), Asset (value by character and by
 location, top items, search), Personaggi (linked characters, sync status,
 missing scopes, add/unlink, sync now).
 
 **History.** ESI only returns the last ~30 days of wallet journal and mining
 ledger, so a background job stores everything in SQLite (`data/dashboard.db`)
 and the history grows from the first run. Each dataset has a minimum interval
-(balance 15 min, journal and transactions 30 min, orders 20 min, assets and
-mining 1 h, prices 6 h) and is never fetched again before ESI's `Expires`
+(balance 15 min, journal, transactions and contracts 30 min, orders 20 min,
+assets and mining 1 h, prices 6 h; contract items once per contract) and is never fetched again before ESI's `Expires`
 time. Wallet and asset value are snapshotted daily for the wealth chart.
 
 **How income is counted.** Income = positive journal entries plus the mining
@@ -1096,7 +1097,7 @@ eve-esi-tool/
 | `esi-industry.read_character_jobs.v1` | `get_industry_jobs_list` |
 | `esi-location.read_location.v1` | `get_character_location`, `get_character_status`, `get_all_characters_status` |
 | `esi-location.read_ship_type.v1` | `get_character_ship`, `get_character_status`, `get_all_characters_status` |
-| `esi-contracts.read_character_contracts.v1` | Future: contract tools |
+| `esi-contracts.read_character_contracts.v1` | Web dashboard: Contratti page (contracts and their items) |
 | `esi-universe.read_structures.v1` | Asset locations in player structures, `list_structures` |
 | `esi-search.search_structures.v1` | `list_structures` (find structures you can dock at) |
 | `esi-corporations.read_structures.v1` | `list_structures` (corporation structures and services; Station Manager role) |
