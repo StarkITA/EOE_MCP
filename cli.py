@@ -32,16 +32,27 @@ def main():
 
 
 @main.command()
-def login():
+@click.option("--manual", is_flag=True,
+              help="No local callback server: paste the redirected URL instead "
+                   "(for servers, SSH sessions and containers without a published port).")
+def login(manual: bool):
     """Login with an EVE Online character via SSO."""
     config = _load_config()
     auth = EVEAuth(config)
 
-    console.print("[bold blue]Opening EVE Online SSO login in your browser...[/bold blue]")
-    console.print("Please authorize the application and wait for the callback.\n")
-
     try:
-        token = auth.login()
+        if manual:
+            def read_redirect(url: str) -> str:
+                console.print("[bold blue]1.[/bold blue] Open this URL in any browser and log in:\n")
+                click.echo(url)
+                console.print("\n[bold blue]2.[/bold blue] After authorizing, the browser goes to your "
+                              "callback URL (the page may fail to load; that's fine).")
+                return click.prompt("   Paste the full address from the browser's address bar")
+            token = auth.login_manual(read_redirect)
+        else:
+            console.print("[bold blue]Opening EVE Online SSO login in your browser...[/bold blue]")
+            console.print("Please authorize the application and wait for the callback.\n")
+            token = auth.login()
         console.print(f"\n[green]✓ Successfully logged in as [bold]{token.character_name}[/bold] "
                       f"(ID: {token.character_id})[/green]")
         console.print(f"  Scopes: {len(token.scopes)} authorized")

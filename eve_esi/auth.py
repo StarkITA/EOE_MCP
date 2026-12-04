@@ -13,7 +13,7 @@ import time
 import webbrowser
 from http.server import HTTPServer, BaseHTTPRequestHandler
 from pathlib import Path
-from typing import Optional
+from typing import Callable, Optional
 from urllib.parse import urlencode, urlparse, parse_qs
 
 import requests
@@ -52,7 +52,7 @@ class TokenStore:
                 for char_id_str, token_data in data.items():
                     self._tokens[int(char_id_str)] = TokenData(**token_data)
             except (json.JSONDecodeError, Exception):
-                self._tokens = {}
+                pass  # keep what is already in memory rather than wiping it on save
 
     def _save(self) -> None:
         data = {str(k): v.model_dump() for k, v in self._tokens.items()}
@@ -66,10 +66,13 @@ class TokenStore:
         return dict(self._tokens)
 
     def save_token(self, token: TokenData) -> None:
+        # Reload first: several stores (one per client) may share the file.
+        self._load()
         self._tokens[token.character_id] = token
         self._save()
 
     def remove(self, character_id: int) -> None:
+        self._load()
         self._tokens.pop(character_id, None)
         self._save()
 
@@ -135,12 +138,9 @@ class EVEAuth:
         """Use PKCE flow when no client secret is configured."""
         return not self.config.eve_sso.client_secret
 
-    def login(self) -> TokenData:
-        """Run the full OAuth2 login flow. Opens browser and waits for callback."""
-        state = secrets.token_urlsafe(32)
+    def authorization_url(self, state: str) -> tuple[str, Optional[str]]:
+        """Build the SSO authorization URL. Returns (url, code_verifier or None)."""
         code_verifier = None
-
-        # Build authorization URL
         params = {
             "response_type": "code",
             "redirect_uri": self.config.eve_sso.callback_url,
@@ -158,11 +158,39 @@ class EVEAuth:
             params["code_challenge"] = code_challenge
             params["code_challenge_method"] = "S256"
 
-        auth_url = f"{ESI_AUTH_URL}?{urlencode(params)}"
+        return f"{ESI_AUTH_URL}?{urlencode(params)}", code_verifier
+
+    def complete_login(self, code: str, code_verifier: Optional[str]) -> TokenData:
+        """Exchange the callback's authorization code for tokens and store them."""
+        return self._exchange_code(code, code_verifier)
+
+    def login_manual(self, read_redirect: Callable[[str], str]) -> TokenData:
+        """Login without a local callback server (headless/remote machines).
+
+        ``read_redirect`` receives the authorization URL, shows it to the user and
+        returns the full URL the browser was redirected to after login (the page
+        itself may fail to load; only the address matters).
+        """
+        state = secrets.token_urlsafe(32)
+        auth_url, code_verifier = self.authorization_url(state)
+        redirected = read_redirect(auth_url)
+        params = parse_qs(urlparse(redirected.strip()).query)
+        if "error" in params:
+            raise RuntimeError(f"SSO login failed: {params['error'][0]}")
+        if "code" not in params:
+            raise RuntimeError("No authorization code found in the pasted URL")
+        if params.get("state", [None])[0] != state:
+            raise RuntimeError("State mismatch - possible CSRF attack")
+        return self.complete_login(params["code"][0], code_verifier)
+
+    def login(self) -> TokenData:
+        """Run the full OAuth2 login flow. Opens browser and waits for callback."""
+        state = secrets.token_urlsafe(32)
+        auth_url, code_verifier = self.authorization_url(state)
 
         # Parse callback URL to get port
         parsed_callback = urlparse(self.config.eve_sso.callback_url)
-        port = parsed_callback.port or 8182
+        port = int(os.environ.get("EVE_CALLBACK_BIND_PORT", parsed_callback.port or 8182))
 
         # Reset handler state
         _CallbackHandler.auth_code = None
@@ -192,7 +220,7 @@ class EVEAuth:
             raise RuntimeError("State mismatch - possible CSRF attack")
 
         # Exchange code for tokens
-        return self._exchange_code(_CallbackHandler.auth_code, code_verifier)
+        return self.complete_login(_CallbackHandler.auth_code, code_verifier)
 
     def _exchange_code(self, code: str, code_verifier: str | None) -> TokenData:
         """Exchange authorization code for access and refresh tokens."""
