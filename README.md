@@ -153,7 +153,7 @@ python cli.py queue    # Show skill training queue
 
 ## Step 4 — Connect to Your AI Tool
 
-The MCP server uses **stdio transport** — the AI client launches it as a subprocess and communicates over stdin/stdout.
+The MCP server uses **stdio transport** by default: the AI client launches it as a subprocess and communicates over stdin/stdout. To host it on a server and connect over HTTPS, see [Remote Access and Docker](#remote-access-and-docker).
 
 ### Augment Code (VS Code)
 
@@ -236,101 +236,212 @@ claude mcp list
 
 ---
 
-## Running with Docker
+## Remote Access and Docker
 
-You can run the server in a container instead of installing Python on the host. The image holds the code; everything that must persist lives in a host folder mounted at `/data`:
+Besides stdio (the AI client starts the server as a local process), the server can speak **MCP Streamable HTTP**, so you can host it on a server, put it behind your own reverse proxy (HTTPS) and connect to it from anywhere. The Docker image runs in this mode by default.
+
+### Transports
+
+| Transport | Start with | Use for |
+|---|---|---|
+| `stdio` (default outside Docker) | `eve-mcp` | Local clients that launch the server themselves |
+| `streamable-http` (default in Docker) | `eve-mcp --transport http` | Remote access, reverse proxies, multiple clients |
+| `sse` | `eve-mcp --transport sse` | Older clients that only support the legacy SSE transport |
+
+HTTP settings (flags win over environment variables):
+
+| Variable | Flag | Default | Meaning |
+|---|---|---|---|
+| `EVE_MCP_TRANSPORT` | `--transport` | `stdio` | `stdio`, `streamable-http` (or `http`), `sse` |
+| `EVE_MCP_HOST` | `--host` | `127.0.0.1` | Bind address (`0.0.0.0` in Docker) |
+| `EVE_MCP_PORT` | `--port` | `8000` | Listen port |
+| `EVE_MCP_PATH` | `--path` | `/mcp` (`/sse` for SSE) | MCP endpoint path |
+| `EVE_MCP_AUTH_TOKEN` | | none | Require `Authorization: Bearer <token>` on every request |
+| `EVE_MCP_ALLOW_NO_AUTH` | | `0` | Set to `1` to run without a token when your proxy authenticates |
+| `EVE_MCP_ALLOWED_HOSTS` | | none | Comma-separated public host names; enables Host header validation |
+| `EVE_MCP_ALLOWED_ORIGINS` | | none | Allowed `Origin` values when `EVE_MCP_ALLOWED_HOSTS` is set (browser clients) |
+| `EVE_MCP_CALLBACK_PATH` | | path of `callback_url` | Path of the SSO callback route, if the proxy rewrites paths |
+
+Besides the MCP endpoint, the HTTP server serves `GET /health` and the SSO callback (see below). Neither requires the token.
+
+### Authentication
+
+The server holds the tokens of all your characters, so never expose it without authentication. You have two options:
+
+- **Bearer token on the server** (recommended, works with every client): set `EVE_MCP_AUTH_TOKEN` to a long random value (`python -c "import secrets; print(secrets.token_urlsafe(32))"`) and configure the same token in your client.
+- **Authentication on the proxy** (basic auth, mTLS, SSO forward-auth, IP allow-list...): set `EVE_MCP_ALLOW_NO_AUTH=1`. Leave the proxy's rules open for the callback path, or character login won't complete.
+
+The server refuses to listen on a non-loopback address with neither of the two set.
+
+### Docker setup
+
+The image holds the code; everything that must persist lives in a host folder mounted at `/data`:
 
 | File in `/data` | Purpose |
 |---|---|
 | `config.yaml` | Your EVE application credentials (you create it) |
-| `tokens.json` | Character tokens, written by `eve-esi login` |
+| `tokens.json` | Character tokens |
 | `facilities.json` | Industry facility profiles |
 | `sde_cache/` | Static Data Export download |
 
-### 1. Build the image
+**1. Get the code and create the config**
 
 ```bash
 git clone https://github.com/<you>/EOE_MCP.git
 cd EOE_MCP
+cp .env.example .env                       # set EVE_MCP_AUTH_TOKEN
+mkdir data && cp config.example.yaml data/config.yaml
+```
+
+In `data/config.yaml` set `client_id` (and `client_secret` if your EVE app has one), and set `callback_url` to your public URL:
+
+```yaml
+eve_sso:
+  client_id: "..."
+  callback_url: "https://eve.example.com/callback"
+```
+
+Register **exactly the same** callback URL in your application at [developers.eveonline.com](https://developers.eveonline.com/).
+
+> **Linux:** the container runs as UID 1000. If your user has a different UID, run `sudo chown -R 1000:1000 data`.
+
+**2. Start it**
+
+```bash
+docker compose up -d --build
+docker compose logs -f        # "Uvicorn running on http://0.0.0.0:8000"
+curl http://127.0.0.1:8000/health
+```
+
+Compose publishes the port on `127.0.0.1:8000` only, for a proxy on the same host. If your proxy runs in a container, attach both to one Docker network instead and proxy to `http://eve-mcp:8000`.
+
+Without Compose:
+
+```bash
 docker build -t eoe-mcp .
+docker run -d --name eve-mcp --restart unless-stopped \
+  -p 127.0.0.1:8000:8000 --env-file .env -v "$PWD/data:/data" eoe-mcp
 ```
 
-### 2. Create the data folder and config
+**3. Configure the reverse proxy**
+
+Forward your HTTPS host to `http://127.0.0.1:8000`. Two things matter for MCP: don't buffer responses (replies can be streamed as server-sent events) and allow long-lived requests.
+
+Caddy:
+
+```caddy
+eve.example.com {
+    reverse_proxy 127.0.0.1:8000 {
+        flush_interval -1
+    }
+}
+```
+
+nginx:
+
+```nginx
+server {
+    listen 443 ssl;
+    server_name eve.example.com;
+    # ssl_certificate ... ;
+
+    location / {
+        proxy_pass http://127.0.0.1:8000;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_buffering off;
+        proxy_cache off;
+        proxy_read_timeout 1h;
+    }
+}
+```
+
+Then set `EVE_MCP_ALLOWED_HOSTS=eve.example.com` in `.env` and restart, so requests with any other Host header are rejected.
+
+**Serving under a sub-path** (e.g. `https://example.com/eve/`): either keep the prefix (`EVE_MCP_PATH=/eve/mcp`, `callback_url: https://example.com/eve/callback`, proxy without rewriting), or let the proxy strip it and set `EVE_MCP_CALLBACK_PATH=/callback` while `callback_url` keeps the public `/eve/callback`.
+
+**4. Add your characters**
+
+Once the server is reachable at its public URL, ask your assistant:
+
+> *"Add a new EVE character"*
+
+The `start_character_login` tool returns an EVE login link valid for 10 minutes. Open it, log in, pick the character: EVE redirects to `https://eve.example.com/callback`, the server stores the token and the page confirms the character name. Repeat for each character, then *"list my characters"* to check.
+
+Alternatively, from a shell on the server (no browser there needed):
 
 ```bash
-mkdir data
-cp config.example.yaml data/config.yaml
-# edit data/config.yaml: client_id (and client_secret if your app has one)
+docker compose exec eve-mcp eve-esi login --manual
 ```
 
-Keep `callback_url: "http://localhost:8182/callback"`, the same URL registered in your EVE application.
+It prints the login URL. Open it on any device, log in, then copy the address the browser lands on (the callback page) and paste it back into the terminal.
 
-> **Linux:** the container runs as UID 1000. If your user has a different UID, either `chown 1000:1000 data` or add `--user "$(id -u):$(id -g)"` to every `docker run` below. Docker Desktop on Windows/macOS needs nothing.
+**5. Connect your clients**
 
-### 3. Log in each character
+The MCP endpoint is `https://eve.example.com/mcp` with header `Authorization: Bearer <EVE_MCP_AUTH_TOKEN>`.
 
-Run once per character. The login callback server listens inside the container on port 8182, so publish that port:
+Claude Code:
 
 ```bash
-docker run -it --rm -p 8182:8182 -v "$PWD/data:/data" eoe-mcp eve-esi login
+claude mcp add --transport http eve-esi https://eve.example.com/mcp \
+  --header "Authorization: Bearer <token>"
 ```
 
-The container can't open your browser, so copy the URL it prints into the browser on your host, log in, and pick the character. EVE redirects to `localhost:8182`, which reaches the container, and the token is saved in `data/tokens.json`. Repeat for each character, then check them with:
+Clients configured with JSON (Cursor, VS Code and others that support remote servers):
 
-```bash
-docker run --rm -v "$PWD/data:/data" eoe-mcp eve-esi chars
+```json
+{
+  "mcpServers": {
+    "eve-esi": {
+      "url": "https://eve.example.com/mcp",
+      "headers": { "Authorization": "Bearer <token>" }
+    }
+  }
+}
 ```
 
-### 4. Connect your AI client
+Clients that only launch local processes can bridge with [`mcp-remote`](https://www.npmjs.com/package/mcp-remote):
 
-MCP clients start the server themselves and talk to it over stdin/stdout, so the client runs `docker run -i` instead of `python`. Use the **absolute** path of your data folder.
+```json
+{
+  "mcpServers": {
+    "eve-esi": {
+      "command": "npx",
+      "args": ["mcp-remote", "https://eve.example.com/mcp",
+               "--header", "Authorization: Bearer ${EVE_MCP_TOKEN}"],
+      "env": { "EVE_MCP_TOKEN": "<token>" }
+    }
+  }
+}
+```
 
-**Claude Desktop / Cursor** (`claude_desktop_config.json` or `.cursor/mcp.json`):
+> **Claude.ai custom connectors** require OAuth rather than a static bearer token. Use them only with an OAuth-capable proxy in front and `EVE_MCP_ALLOW_NO_AUTH=1`.
+
+### Docker with stdio (local only)
+
+To run the container locally as a stdio server instead:
 
 ```json
 {
   "mcpServers": {
     "eve-esi": {
       "command": "docker",
-      "args": ["run", "-i", "--rm", "-v", "/absolute/path/to/EOE_MCP/data:/data", "eoe-mcp"]
+      "args": ["run", "-i", "--rm", "-v", "/absolute/path/to/data:/data", "eoe-mcp",
+               "eve-mcp", "--transport", "stdio"]
     }
   }
 }
 ```
 
-On Windows use a path like `C:/Users/you/EOE_MCP/data:/data`.
-
-**Claude Code:**
-
-```bash
-claude mcp add eve-esi -- docker run -i --rm -v /absolute/path/to/EOE_MCP/data:/data eoe-mcp
-```
-
-Use `-i` without `-t`: a TTY would corrupt the MCP stream. Don't publish port 8182 here, only during login.
-
-### Docker Compose
-
-`docker-compose.yml` does the same with `./data` as the data folder:
-
-```bash
-docker compose build
-docker compose run --rm --service-ports eve-mcp eve-esi login   # once per character
-docker compose run --rm -T eve-mcp                              # MCP over stdio (what a client runs)
-```
-
-For an MCP client, use `"command": "docker"` with `"args": ["compose", "-f", "/absolute/path/to/EOE_MCP/docker-compose.yml", "run", "--rm", "-T", "eve-mcp"]`.
-
-To serve over SSE instead of stdio, for clients that connect by URL:
-
-```bash
-docker compose --profile sse up eve-mcp-sse    # http://localhost:8000/sse
-```
+Use `-i` without `-t`, since a TTY corrupts the MCP stream. Log characters in first with `docker run -it --rm -p 8182:8182 -v "$PWD/data:/data" eoe-mcp eve-esi login` (keep `callback_url: http://localhost:8182/callback`), or with `--manual`.
 
 ### Updating
 
 ```bash
 git pull
-docker build -t eoe-mcp .
+docker compose up -d --build
 ```
 
 Your data folder is untouched. The SDE inside it updates itself (see the [Industry Guide](#industry-guide)).
@@ -549,7 +660,7 @@ None of the industry tools need a logged-in character: without one, skills are a
 
 ### 1. Setup
 
-Nothing extra to install beyond the normal [Installation](#installation) or [Docker](#running-with-docker) setup. With Docker, `facilities.json` and `sde_cache/` are created in your data folder. To run the tests as well:
+Nothing extra to install beyond the normal [Installation](#installation) or [Docker](#remote-access-and-docker) setup. With Docker, `facilities.json` and `sde_cache/` are created in your data folder. To run the tests as well:
 
 ```bash
 pip install -e ".[dev]"
@@ -806,13 +917,15 @@ eve-esi-tool/
 ├── config.yaml            # Your config (not committed)
 ├── tokens.json            # OAuth tokens (not committed)
 ├── Dockerfile             # Container image (data in /data)
-├── docker-compose.yml     # Compose setup with ./data volume
+├── docker-compose.yml     # Compose setup (HTTP on 127.0.0.1:8000, ./data volume)
+├── .env.example           # Settings for remote/HTTP mode
 ├── tests/                 # pytest suite
 ├── scripts/               # Temporary/ad-hoc scripts (auto-cleaned)
 ├── eve_esi/
 │   ├── auth.py            # OAuth2 SSO + PKCE flow + token storage
 │   ├── client.py          # ESI HTTP client with auto token refresh
 │   ├── config.py          # Config loading (YAML)
+│   ├── remote.py          # HTTP transport settings, bearer auth, remote SSO login
 │   ├── sde.py             # Static Data Export download/cache (industry data)
 │   ├── facilities.py      # Saved industry facility profiles (rigs, tax)
 │   ├── industry_calc.py   # Materials / time / job cost / profit formulas

@@ -2,12 +2,18 @@
 #
 # Code lives in /app; everything that must persist (config.yaml, tokens.json,
 # facilities.json, sde_cache/) lives in /data, which you mount as a volume.
+#
+# By default the server speaks MCP Streamable HTTP on port 8000 at /mcp, meant
+# to sit behind a reverse proxy. Set EVE_MCP_AUTH_TOKEN (or, if the proxy does
+# authentication, EVE_MCP_ALLOW_NO_AUTH=1). For stdio, run `eve-mcp --transport stdio`.
 FROM python:3.12-slim
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
-    EVE_CALLBACK_BIND_HOST=0.0.0.0 \
-    FASTMCP_HOST=0.0.0.0
+    EVE_MCP_TRANSPORT=streamable-http \
+    EVE_MCP_HOST=0.0.0.0 \
+    EVE_MCP_PORT=8000 \
+    EVE_CALLBACK_BIND_HOST=0.0.0.0
 
 WORKDIR /app
 COPY pyproject.toml README.md LICENSE ./
@@ -21,9 +27,11 @@ USER eve
 WORKDIR /data
 VOLUME ["/data"]
 
-# 8182: SSO login callback (only during `eve-esi login`)
-# 8000: SSE transport (only with `eve-mcp --transport sse`)
-EXPOSE 8182 8000
+# 8000: MCP over HTTP (plus /health and the SSO callback)
+# 8182: only for `eve-esi login` with a local callback server
+EXPOSE 8000 8182
 
-# Default: MCP server over stdio. Run with `docker run -i`.
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s \
+    CMD python -c "import os,urllib.request; urllib.request.urlopen(f'http://127.0.0.1:{os.environ.get(\"EVE_MCP_PORT\",\"8000\")}/health', timeout=4)" || exit 1
+
 CMD ["eve-mcp"]
