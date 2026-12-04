@@ -315,6 +315,12 @@ def calculate_job(
         "time": _format_duration(seconds),
     }
 
+    kind, _ = facility_tax(sde, facility, product_id, activity)
+    if kind == "supercapital_manufacturing" and not (facility and facility.supercapital_yard):
+        result["warnings"] = [
+            "Supercarriers and titans can only be built in a system with the supercapital "
+            "construction upgrade: use a facility profile marked supercapital_yard."]
+
     if adjusted_prices is not None and cost_index is not None:
         kind, tax_rate = facility_tax(sde, facility, product_id, activity)
         gross = eiv * cost_index * bonuses.cost_multiplier

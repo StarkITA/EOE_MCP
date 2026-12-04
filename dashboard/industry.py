@@ -22,6 +22,7 @@ from eve_esi.facilities import (
     FacilityProfile,
     FacilityStore,
     rig_activity,
+    tax_kind,
 )
 from eve_esi.sde import SDE, SDEError, SDEManager
 
@@ -254,6 +255,7 @@ def update_project(db: Database, project_id: int, **fields: Any) -> None:
 def delete_project(db: Database, project_id: int) -> None:
     with db.connect() as conn:
         conn.execute("DELETE FROM project_items WHERE project_id = ?", (project_id,))
+        conn.execute("DELETE FROM project_nodes WHERE project_id = ?", (project_id,))
         conn.execute("DELETE FROM projects WHERE id = ?", (project_id,))
 
 
@@ -283,42 +285,109 @@ class Job:
     te: int = 0
     me_source: str = ""
     result: dict = field(default_factory=dict)
+    facility_name: Optional[str] = None
+    facility_auto: bool = False
+    produced: int = 0
+    materials_cost: float = 0.0
+    install: float = 0.0
+    bpc_cost: float = 0.0
+    total_cost: float = 0.0
+    unit_cost: float = 0.0
+
+
+# ── per-component choices of a project ──────────────────────────
+
+def node_options(db: Database, project_id: int) -> dict[int, dict]:
+    return {r["type_id"]: dict(r) for r in db.query(
+        "SELECT * FROM project_nodes WHERE project_id = ?", (project_id,))}
+
+
+def set_node(db: Database, project_id: int, type_id: int, **fields: Any) -> None:
+    allowed = {"build", "me", "te", "facility", "bpc_isk_run", "price"}
+    sets = {k: v for k, v in fields.items() if k in allowed}
+    if not sets:
+        return
+    with db.connect() as conn:
+        conn.execute("INSERT OR IGNORE INTO project_nodes(project_id, type_id) VALUES (?, ?)",
+                     (project_id, type_id))
+        conn.execute(f"UPDATE project_nodes SET {', '.join(f'{k} = ?' for k in sets)} "
+                     "WHERE project_id = ? AND type_id = ?", (*sets.values(), project_id, type_id))
+
+
+def build_all_subs(db: Database, sde: SDE, project_id: int, type_id: int) -> int:
+    """Mark every buildable component under type_id as built. Returns how many."""
+    seen: set[int] = set()
+
+    def walk(tid: int) -> None:
+        bp = sde.get_blueprint(tid)
+        if bp is None or bp["activity"] is None or bp["product_type_id"] != tid:
+            return
+        for m in bp["activities"][bp["activity"]].get("materials", []):
+            mid = int(m["typeID"])
+            sub = sde.get_blueprint(mid)
+            if mid in seen or sub is None or sub["activity"] is None or sub["product_type_id"] != mid:
+                continue
+            seen.add(mid)
+            set_node(db, project_id, mid, build=1)
+            walk(mid)
+    walk(type_id)
+    return len(seen)
+
+
+def facility_can(f: FacilityProfile, activity: str) -> bool:
+    kinds = TAX_KINDS_BY_STRUCTURE.get(f.structure_type, ["manufacturing"])
+    return ("reaction" in kinds) if activity == "reaction" else ("manufacturing" in kinds)
 
 
 def build_plan(db: Database, sde: SDE, project: dict, facilities: dict[str, FacilityProfile],
                owned: dict[int, list[OwnedBlueprint]]) -> dict[str, Any]:
-    """Expand the project into jobs, blueprints and raw materials.
+    """Expand the project into a build tree, jobs, blueprints and materials to buy.
 
-    Final products are always built. Intermediate materials are built when
-    they have a blueprint and the project builds that kind (components =
-    manufacturing, reactions). Quantities are aggregated across the tree: a
-    type is expanded only after every job that consumes it, so its runs cover
-    the total demand.
+    Final products are always built. Each component is bought or built by
+    its own choice (project_nodes.build), else by the project defaults
+    (components = manufacturing, reactions). Quantities are aggregated across
+    the tree: a type is expanded only after every job that consumes it, so
+    its runs cover the total demand. Costs roll up from the leaves: a built
+    component costs its materials, its install cost and its BPC cost.
+
+    Facility per job: the component's own choice, else the project's facility
+    for that activity, else the saved facility that makes the job cheapest.
     """
-    mfg = facilities.get((project.get("manufacturing_facility") or "").lower())
-    rx = facilities.get((project.get("reaction_facility") or "").lower())
-    roots = {}
+    opts = node_options(db, project["id"]) if project.get("id") else {}
+    defaults = {
+        "manufacturing": facilities.get((project.get("manufacturing_facility") or "").lower()),
+        "reaction": facilities.get((project.get("reaction_facility") or "").lower()),
+    }
+    roots: dict[int, int] = {}
     for it in project["items"]:
         roots[it["type_id"]] = roots.get(it["type_id"], 0) + it["quantity"]
 
-    def buildable(type_id: int, is_root: bool) -> Optional[dict]:
+    def blueprint_of(type_id: int) -> Optional[dict]:
         bp = sde.get_blueprint(type_id)
         if bp is None or bp["activity"] is None or bp["product_type_id"] != type_id:
             return None
+        return bp
+
+    def builds(type_id: int, is_root: bool) -> Optional[dict]:
+        bp = blueprint_of(type_id)
+        if bp is None:
+            return None
         if is_root:
             return bp
+        choice = opts.get(type_id, {}).get("build")
+        if choice is not None:
+            return bp if choice else None
         if bp["activity"] == "manufacturing" and project.get("build_components"):
             return bp
         if bp["activity"] == "reaction" and project.get("build_reactions"):
             return bp
         return None
 
-    # Longest distance from a root, so consumers are always processed first.
     depth: dict[int, int] = {}
     bps: dict[int, dict] = {}
 
     def visit(type_id: int, d: int, is_root: bool, stack: frozenset) -> None:
-        bp = buildable(type_id, is_root)
+        bp = builds(type_id, is_root)
         if bp is None or type_id in stack:
             return
         bps[type_id] = bp
@@ -331,42 +400,97 @@ def build_plan(db: Database, sde: SDE, project: dict, facilities: dict[str, Faci
     for tid in roots:
         visit(tid, 0, True, frozenset())
 
-    demand: dict[int, int] = defaultdict(int, roots)
     cost_index = _cost_indices(db)
     adjusted = {r["type_id"]: r["adjusted_price"] or 0.0
                 for r in db.query("SELECT type_id, adjusted_price FROM prices")}
-    jobs: list[Job] = []
+    market = {r["type_id"]: r["average_price"] or 0.0
+              for r in db.query("SELECT type_id, average_price FROM prices")}
+
+    def price(type_id: int) -> float:
+        p = opts.get(type_id, {}).get("price")
+        return float(p) if p is not None else market.get(type_id, 0.0)
+
+    def run_job(bp_id: int, runs: int, me: int, te: int, f: Optional[FacilityProfile],
+                activity: str) -> dict:
+        ci = cost_index.get((f.solar_system_id, activity), 0.0) if f else None
+        return industry_calc.calculate_job(
+            sde, bp_id, runs=runs, me=me, te=te, facility=f,
+            cost_index=ci if f else None, adjusted_prices=adjusted if f else None)
+
+    def job_value(res: dict) -> float:
+        mats = sum(m["quantity"] * price(m["type_id"]) for m in res["materials"])
+        return mats + res.get("job_cost", {}).get("total", 0.0)
+
+    demand: dict[int, int] = defaultdict(int, roots)
+    jobs: dict[int, Job] = {}
+    warnings: list[str] = []
     for type_id in sorted(depth, key=lambda t: depth[t]):
         bp = bps[type_id]
         activity = bp["activity"]
         act = bp["activities"][activity]
         per_run = int(act["products"][0]["quantity"])
+        o = opts.get(type_id, {})
         job = Job(bp["blueprint_type_id"], type_id, activity, depth[type_id],
                   quantity_needed=demand[type_id])
         job.runs = max(1, math.ceil(demand[type_id] / per_run))
         job.me, job.te, job.me_source = _blueprint_efficiency(
             owned.get(bp["blueprint_type_id"], []), activity)
-        facility = rx if activity == "reaction" else mfg
-        ci = cost_index.get((facility.solar_system_id, activity), 0.0) if facility else None
-        job.result = industry_calc.calculate_job(
-            sde, bp["blueprint_type_id"], runs=job.runs, me=job.me, te=job.te,
-            facility=facility, cost_index=ci if facility else None,
-            adjusted_prices=adjusted if facility else None)
-        job.result["facility_name"] = facility.name if facility else None
+        if o.get("me") is not None:
+            job.me, job.me_source = int(o["me"]), "impostato a mano"
+        if o.get("te") is not None:
+            job.te = int(o["te"])
+
+        chosen = facilities.get((o.get("facility") or "").lower()) if o.get("facility") else None
+        if chosen is None:
+            chosen = defaults[activity]
+        supercap = tax_kind(activity, sde.group_name(type_id)) == "supercapital_manufacturing"
+        yards = [f for f in facilities.values() if f.supercapital_yard] if supercap else []
+        name = sde.type_name(type_id)
+        if supercap and not yards:
+            warnings.append(f"{name} si costruisce solo nel sistema con l'upgrade per le "
+                            "supercapital, ma nessuna struttura salvata ha il flag "
+                            "\"cantiere supercapital\": impostalo in Strutture.")
+        elif supercap and chosen is not None and not chosen.supercapital_yard:
+            warnings.append(f"{name}: {chosen.name} non è nel sistema delle supercapital, "
+                            "uso una struttura con il flag \"cantiere supercapital\".")
+            chosen = None
+        if chosen is None:
+            candidates = yards or [f for f in facilities.values() if facility_can(f, activity)]
+            if candidates:
+                scored = [(job_value(run_job(job.blueprint_type_id, job.runs, job.me, job.te, f,
+                                             activity)), f.name.lower(), f) for f in candidates]
+                chosen = min(scored, key=lambda x: (x[0], x[1]))[2]
+                job.facility_auto = True
+        job.result = run_job(job.blueprint_type_id, job.runs, job.me, job.te, chosen, activity)
+        job.facility_name = chosen.name if chosen else None
+        job.result["facility_name"] = job.facility_name
+        job.produced = job.runs * per_run
+        job.install = job.result.get("job_cost", {}).get("total", 0.0)
+        job.bpc_cost = float(o.get("bpc_isk_run") or 0.0) * job.runs
         for m in job.result["materials"]:
             demand[m["type_id"]] += m["quantity"]
-        jobs.append(job)
+        jobs[type_id] = job
 
-    built = set(depth)
-    prices = {r["type_id"]: r["average_price"] or 0.0
-              for r in db.query("SELECT type_id, average_price FROM prices")}
+    # Costs bottom-up: deepest components first.
+    def unit_cost(type_id: int) -> float:
+        return jobs[type_id].unit_cost if type_id in jobs else price(type_id)
+
+    for type_id in sorted(jobs, key=lambda t: -depth[t]):
+        job = jobs[type_id]
+        job.materials_cost = sum(m["quantity"] * unit_cost(m["type_id"])
+                                 for m in job.result["materials"])
+        job.total_cost = job.materials_cost + job.install + job.bpc_cost
+        job.unit_cost = job.total_cost / job.produced if job.produced else 0.0
+
+    built = set(jobs)
     raw = sorted(
-        ({"type_id": t, "name": sde.type_name(t), "quantity": q,
-          "value": q * prices.get(t, 0.0)} for t, q in demand.items() if t not in built),
+        ({"type_id": t, "name": sde.type_name(t), "quantity": q, "unit_price": price(t),
+          "value": q * price(t), "override": opts.get(t, {}).get("price") is not None}
+         for t, q in demand.items() if t not in built),
         key=lambda r: -r["value"])
 
     blueprints = []
-    for job in jobs:
+    for job in sorted(jobs.values(), key=lambda j: j.depth):
         bp_id = job.blueprint_type_id
         have = owned.get(bp_id, [])
         bpos = sorted((b for b in have if b.is_original), key=lambda b: (-b.me, -b.te))
@@ -392,19 +516,60 @@ def build_plan(db: Database, sde: SDE, project: dict, facilities: dict[str, Faci
             "status": status, "label": label,
         })
 
-    total_cost = sum(j.result.get("job_cost", {}).get("total", 0.0) for j in jobs)
+    # Tree for display: each parent shows its share of a component.
+    def node(type_id: int, qty: int, stack: frozenset, level: int) -> dict:
+        job = jobs.get(type_id) if type_id not in stack else None
+        bp = blueprint_of(type_id)
+        o = opts.get(type_id, {})
+        n = {"type_id": type_id, "name": sde.type_name(type_id), "quantity": qty,
+             "level": level, "is_root": level == 0, "buildable": bp is not None,
+             "building": job is not None, "job": job, "choice": o.get("build"),
+             "price": price(type_id), "price_override": o.get("price"),
+             "bpc_isk_run": o.get("bpc_isk_run"), "facility_choice": o.get("facility") or "",
+             "activity": bp["activity"] if bp else None, "children": []}
+        if job is None:
+            n["unit_cost"] = price(type_id)
+            n["cost"] = qty * price(type_id)
+            return n
+        share = qty / job.produced if job.produced else 0
+        n["unit_cost"] = job.unit_cost
+        n["cost"] = qty * job.unit_cost
+        n["install"] = job.install * share
+        n["bpc"] = job.bpc_cost * share
+        if level < 8:
+            for m in job.result["materials"]:
+                n["children"].append(node(m["type_id"], math.ceil(m["quantity"] * share),
+                                          stack | {type_id}, level + 1))
+        return n
+
+    tree = [node(t, q, frozenset(), 0) for t, q in roots.items()]
+    for n in tree:
+        n["sell"] = n["quantity"] * n["price"]
+        n["profit"] = n["sell"] - n["cost"]
+
+    build_cost = sum(n["cost"] for n in tree)
+    sell = sum(n["sell"] for n in tree)
+    job_list = sorted(jobs.values(), key=lambda j: j.depth)
     return {
-        "jobs": jobs,
+        "jobs": job_list,
+        "tree": tree,
         "blueprints": blueprints,
         "raw": raw,
         "raw_value": sum(r["value"] for r in raw),
-        "job_cost": total_cost,
+        "job_cost": sum(j.install for j in job_list),
+        "bpc_cost": sum(j.bpc_cost for j in job_list),
+        "build_cost": build_cost,
+        "sell_value": sell,
+        "profit": sell - build_cost,
+        "profit_pct": (sell - build_cost) / build_cost * 100 if build_cost else None,
         "missing_bpo": sum(1 for b in blueprints if b["status"] == "missing"),
-        "manufacturing_facility": mfg,
-        "reaction_facility": rx,
-        "needs_reaction_facility": any(j.activity == "reaction" for j in jobs) and rx is None,
-        "needs_manufacturing_facility": any(j.activity == "manufacturing" for j in jobs)
-                                        and mfg is None,
+        "warnings": warnings,
+        "manufacturing_facility": defaults["manufacturing"],
+        "reaction_facility": defaults["reaction"],
+        "needs_reaction_facility": any(j.activity == "reaction" and not j.facility_name
+                                       for j in job_list),
+        "needs_manufacturing_facility": any(j.activity == "manufacturing" and not j.facility_name
+                                            for j in job_list),
     }
 
 

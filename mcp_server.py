@@ -974,6 +974,7 @@ def save_industry_facility(
     capital_tax_rate: float | None = None,
     supercapital_tax_rate: float | None = None,
     reaction_tax_rate: float | None = None,
+    supercapital_yard: bool = False,
 ) -> str:
     """Save (or replace) an industry facility profile used by calculate_industry_job.
 
@@ -997,6 +998,8 @@ def save_industry_facility(
             freighters, Rorqual), if the owner sets it apart. Default: tax_rate.
         supercapital_tax_rate: Tax in percent for supercarriers and titans. Default: tax_rate.
         reaction_tax_rate: Tax in percent for reactions. Default: tax_rate.
+        supercapital_yard: True if this structure is in the system with the supercapital
+            construction upgrade (the only place supercarriers and titans can be built).
     """
     try:
         sde = _get_sde()
@@ -1039,6 +1042,7 @@ def save_industry_facility(
                                          ("supercapital_manufacturing", supercapital_tax_rate),
                                          ("reaction", reaction_tax_rate)) if v is not None},
             rigs=rig_profiles, structure_id=structure_id, notes=notes,
+            supercapital_yard=supercapital_yard,
         )
         _get_facility_store().save(profile)
     except (ValueError, ESIError, OSError, RuntimeError) as e:

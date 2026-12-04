@@ -193,3 +193,27 @@ form.params input[type=number] { width: 120px; }
 form.filters label.check { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--text); }
 tr.dim td { opacity: .55; }
 .has-tip { cursor: help; }
+.g6 { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+@media (max-width: 1200px) { .g6 { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+.btree { display: flex; flex-direction: column; gap: 8px; }
+.bnode { border: 1px solid var(--line); background: rgba(255, 255, 255, .015); }
+.bnode.building { border-color: rgba(217, 164, 65, .35); }
+.bnode-row { display: flex; flex-wrap: wrap; align-items: center; gap: 14px 22px; padding: 12px 14px; }
+.bnode-name { display: flex; align-items: center; gap: 12px; min-width: 260px; flex: 1 1 260px; }
+.bnode-name img { width: 44px; height: 44px; }
+.bnode.root .bnode-name img { width: 64px; height: 64px; }
+.bnode-name .nm { font-size: 15px; }
+.bnode-name .badges { display: flex; gap: 6px; margin-top: 4px; flex-wrap: wrap; }
+.bnode-stat { min-width: 90px; text-align: right; }
+.bnode-stat .k { font-size: 10px; letter-spacing: .12em; text-transform: uppercase; color: var(--muted); }
+.bnode-stat .v { font-size: 15px; font-variant-numeric: tabular-nums; }
+.bnode-controls { display: flex; flex-direction: column; gap: 4px; flex: 2 1 420px; }
+.bnode-form { display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-end; }
+.bnode-form label { display: flex; flex-direction: column; gap: 3px; font-size: 10px; color: var(--muted); letter-spacing: .08em; }
+.bnode-form input[type=number] { width: 64px; }
+.bnode-form input[type=text] { width: 130px; }
+.bnode-form label.wide select { max-width: 240px; }
+.bnode-actions { display: flex; flex-direction: column; gap: 6px; align-items: stretch; }
+.bnode-actions button { width: 100%; }
+button.building-btn { background: rgba(95, 179, 122, .14); border-color: #1d5a2a; color: var(--ok); }
+.bnode-children { margin: 0 0 10px 26px; padding-left: 12px; border-left: 1px solid var(--line); display: flex; flex-direction: column; gap: 8px; }

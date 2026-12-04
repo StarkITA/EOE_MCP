@@ -481,22 +481,29 @@ location, top items, search), Industria (see below), Personaggi (linked
 characters, sync status, missing scopes, add/unlink, sync now).
 
 **Industria.** Three tabs:
-- *Progetti*: named build projects. Each picks a manufacturing and a reaction
-  facility from `facilities.json` and lists the products to build. The plan
-  expands the tree (components and, optionally, reactions), aggregates
-  quantities, and shows per job the runs, ME/TE used, facility tax kind, job
-  cost and time, then the raw materials to buy. Every blueprint needed is
-  checked against the blueprints your characters own: BPO owned, BPC only
-  (with total runs) or **BPO missing**; T2/T3 items are flagged as needing BPCs
-  or invention. The best owned BPO (else BPC) sets ME/TE; skills are assumed
-  at level 5.
+- *Progetti*: named build projects with a **build tree**. Every component
+  can be bought or built ("Costruisci invece" / "✓ Costruisco", or "Costruisci
+  tutti i sotto" for a whole branch); built nodes take their own ME/TE,
+  BPC ISK/run and facility, any node a unit price override. The facility is
+  the node's choice, else the project's, else the saved facility that makes
+  the job cheapest (materials + install). Quantities are aggregated across the
+  tree and costs roll up from the leaves: tiles show build cost, materials to
+  buy, install, BPC, sell value and profit; the bill of materials lists what
+  to buy. Blueprints are checked against those your characters own: BPO
+  owned, BPC only or **BPO missing**; T2/T3 need BPCs or invention.
+  **Supercarriers and titans** are only built on a facility marked
+  "cantiere supercapital" (the system with the supercapital construction
+  upgrade); the plan switches to it and warns when none is marked.
 - *Strutture*: the profiles in `facilities.json` (the same file the MCP uses).
   "Cerca nel sistema" lists the structures in a solar system that any linked
   character can see (structure search, industry jobs, corporation structures)
   plus NPC stations; pick one, choose its rigs and set its taxes. Taxes are per
   kind: manufacturing, capital manufacturing, supercapital manufacturing and
   reactions, shown only where the structure type can run them; a blank kind
-  falls back to the manufacturing tax.
+  falls back to the manufacturing tax. The "cantiere supercapital" flag
+  (`supercapital_yard` in `facilities.json`, also settable from the MCP's
+  `save_industry_facility`) marks the supercapital construction system;
+  `calculate_industry_job` warns when a titan/supercarrier is computed elsewhere.
 - *Blueprint*: catalogue of every blueprint of every character, one row per
   type: BPOs (best ME/TE, who has them), related BPCs (count, total runs, best
   ME/TE), the **ME worth researching** and the research time still missing.

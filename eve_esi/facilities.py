@@ -137,6 +137,9 @@ class FacilityProfile(BaseModel):
     rigs: list[RigProfile] = Field(default_factory=list)
     structure_id: Optional[int] = None
     notes: Optional[str] = None
+    # Supercarriers and titans can only be built in a system with the
+    # supercapital construction upgrade: mark the structure(s) there.
+    supercapital_yard: bool = False
 
     @property
     def security_class(self) -> str:
