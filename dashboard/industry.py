@@ -76,6 +76,43 @@ def sde_status() -> dict[str, Any]:
         return _sde_manager.status()
 
 
+_products_cache: dict[int, list[tuple[str, str, int, str]]] = {}
+
+
+def buildable_products(sde: SDE) -> list[tuple[str, str, int, str]]:
+    """(lower name, name, type_id, activity) of every published product that a
+    blueprint manufactures or a formula reacts, sorted by name. Cached per SDE."""
+    key = id(sde)
+    if key not in _products_cache:
+        out = []
+        for bp in sde.blueprints.values():
+            for activity in ("manufacturing", "reaction"):
+                for p in bp.get(activity, {}).get("products", [])[:1]:
+                    t = sde.types.get(int(p["typeID"]))
+                    if t is not None and t.published:
+                        out.append((t.name.lower(), t.name, t.type_id, activity))
+        _products_cache.clear()
+        _products_cache[key] = sorted(set(out))
+    return _products_cache[key]
+
+
+def search_products(sde: SDE, text: str, limit: int = 20) -> list[dict[str, Any]]:
+    """Buildable products matching text (case-insensitive): names starting
+    with it first, then names containing it."""
+    needle = text.strip().lower()
+    if len(needle) < 2:
+        return []
+    starts, contains = [], []
+    for low, name, tid, activity in buildable_products(sde):
+        if low.startswith(needle):
+            starts.append((name, tid, activity))
+        elif needle in low:
+            contains.append((name, tid, activity))
+        if len(starts) >= limit:
+            break
+    return [{"name": n, "type_id": t, "activity": a} for n, t, a in (starts + contains)[:limit]]
+
+
 def facility_store() -> FacilityStore:
     return FacilityStore()
 

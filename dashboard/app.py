@@ -498,6 +498,15 @@ def create_app(
         return _redirect(f"/industria/progetti/{pid}{suffix}")
 
     @page
+    async def products_suggest(request: Request) -> Response:
+        q = (request.query_params.get("q") or "")[:80]
+
+        def search() -> list:
+            sde, _ = _sde_or_error()
+            return ind.search_products(sde, q) if sde else []
+        return JSONResponse(await anyio.to_thread.run_sync(search))
+
+    @page
     async def project_remove_item(request: Request) -> Response:
         pid, iid = request.path_params["pid"], request.path_params["iid"]
         await anyio.to_thread.run_sync(lambda: ind.remove_item(db, pid, iid))
@@ -705,6 +714,7 @@ def create_app(
         Route("/industria/progetti/{pid:int}/oggetti/{iid:int}/rimuovi", project_remove_item,
               methods=["POST"]),
         Route("/industria/progetti/{pid:int}/elimina", project_delete, methods=["POST"]),
+        Route("/industria/prodotti", products_suggest),
         Route("/industria/strutture", facilities_page),
         Route("/industria/strutture/cerca", facilities_search),
         Route("/industria/strutture/modifica", facility_edit),
