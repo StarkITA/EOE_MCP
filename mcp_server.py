@@ -8,6 +8,7 @@ Run with:
 from __future__ import annotations
 
 import json
+import os
 import sys
 import time
 from pathlib import Path
@@ -1372,6 +1373,14 @@ def _register_http_routes(callback_path: str, login_key: str | None = None) -> N
         from eve_esi.login_page import fetch_identity, render_success
 
         params = request.query_params
+        # Logins started by the web dashboard share this callback: their state
+        # starts with "dash-". Hand code/state over to the dashboard, which holds
+        # the PKCE verifier and exchanges the code itself.
+        dash_url = os.environ.get("EVE_DASHBOARD_PUBLIC_URL", "").rstrip("/")
+        if dash_url and (params.get("state") or "").startswith("dash-"):
+            dash_path = os.environ.get("EVE_DASHBOARD_CALLBACK_PATH", "/auth/callback")
+            return RedirectResponse(f"{dash_url}{dash_path}?{request.url.query}",
+                                    status_code=303)
         if "error" in params:
             msg = params.get("error_description", params["error"])
             return HTMLResponse(render_error(msg), status_code=400)

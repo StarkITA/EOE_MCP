@@ -1,0 +1,271 @@
+"""Dashboard: sync into SQLite, aggregations, SSO login rules and pages."""
+
+from __future__ import annotations
+
+import time
+from datetime import datetime, timedelta, timezone
+from urllib.parse import parse_qs, urlparse
+
+import pytest
+from starlette.testclient import TestClient
+
+from eve_esi.auth import EVEAuth, TokenData, TokenStore
+from eve_esi.client import ESIClient, ESIError
+from eve_esi.config import AppConfig, SSOConfig, TokenStorageConfig
+
+from dashboard import queries
+from dashboard.app import create_app
+from dashboard.db import Database
+from dashboard.settings import DashboardSettings
+from dashboard.sync import Syncer
+
+MAIN, ALT, STRANGER = 9001, 9002, 9999
+NOW = datetime.now(timezone.utc)
+MONTH = NOW.strftime("%Y-%m")
+SCOPES = [
+    "esi-wallet.read_character_wallet.v1", "esi-assets.read_assets.v1",
+    "esi-markets.read_character_orders.v1", "esi-industry.read_character_mining.v1",
+    "esi-universe.read_structures.v1",
+]
+
+
+def ts(hours_ago: float) -> str:
+    # Stay inside the current month so monthly totals are predictable.
+    start = NOW.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+    dt = max(NOW - timedelta(hours=hours_ago), start + timedelta(minutes=1))
+    return dt.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+JOURNAL = {
+    MAIN: [
+        {"id": 1, "date": ts(1), "ref_type": "bounty_prizes", "amount": 30_000_000.0,
+         "balance": 1e9, "first_party_id": 1000125, "second_party_id": MAIN},
+        {"id": 2, "date": ts(1.5), "ref_type": "market_transaction", "amount": 100_000_000.0,
+         "first_party_id": 123, "second_party_id": MAIN},
+        {"id": 3, "date": ts(1.6), "ref_type": "transaction_tax", "amount": -4_000_000.0},
+        {"id": 4, "date": ts(2), "ref_type": "market_escrow", "amount": 50_000_000.0},
+        {"id": 5, "date": ts(3), "ref_type": "player_donation", "amount": -20_000_000.0,
+         "first_party_id": MAIN, "second_party_id": ALT},
+    ],
+    ALT: [
+        {"id": 11, "date": ts(3), "ref_type": "player_donation", "amount": 20_000_000.0,
+         "first_party_id": MAIN, "second_party_id": ALT},
+        {"id": 12, "date": ts(5), "ref_type": "bounty_prizes", "amount": 10_000_000.0,
+         "first_party_id": 1000125, "second_party_id": ALT},
+    ],
+}
+
+
+class FakeClient(ESIClient):
+    """Answers ESI calls from fixtures; records paths."""
+
+    calls: list[str] = []
+
+    def get_with_headers(self, path, authenticated=True, params=None):
+        FakeClient.calls.append(path)
+        exp = {"Expires": (NOW + timedelta(minutes=5)).strftime("%a, %d %b %Y %H:%M:%S GMT")}
+        cid = self._character_id
+        if path == "/markets/prices/":
+            return [{"type_id": 34, "average_price": 5.0, "adjusted_price": 4.0},
+                    {"type_id": 1230, "average_price": 20.0}], exp
+        if path.endswith("/wallet/"):
+            return {MAIN: 1_000_000_000.0, ALT: 50_000_000.0}[cid], exp
+        if path.endswith("/wallet/transactions/"):
+            if cid == MAIN:
+                return [{"transaction_id": 77, "date": ts(1.5), "type_id": 34, "quantity": 1000,
+                         "unit_price": 100_000.0, "location_id": 60003760, "is_buy": False,
+                         "is_personal": True, "journal_ref_id": 2, "client_id": 123}], exp
+            return [], exp
+        if path.endswith("/orders/"):
+            return [], exp
+        if path.startswith("/universe/structures/"):
+            raise ESIError(403, "Forbidden")
+        if path.startswith("/characters/") and path.count("/") == 3:
+            return {"corporation_id": 98000001}, exp
+        raise AssertionError(f"unexpected GET {path}")
+
+    def get_paginated_with_headers(self, path, authenticated=True, params=None):
+        FakeClient.calls.append(path)
+        cid = self._character_id
+        if path.endswith("/wallet/journal/"):
+            return JOURNAL[cid], {}
+        if path.endswith("/assets/"):
+            if cid == MAIN:
+                return [{"item_id": 500, "type_id": 34, "location_id": 60003760,
+                         "location_type": "station", "location_flag": "Hangar",
+                         "quantity": 1_000_000, "is_singleton": False}], {}
+            return [], {}
+        if path.endswith("/mining/"):
+            if cid == ALT:
+                return [{"date": NOW.strftime("%Y-%m-%d"), "solar_system_id": 30000142,
+                         "type_id": 1230, "quantity": 100_000}], {}
+            return [], {}
+        raise AssertionError(f"unexpected paginated GET {path}")
+
+    def post(self, path, json_data=None, authenticated=True):
+        assert path == "/universe/names/"
+        known = {34: ("Tritanium", "inventory_type"), 1230: ("Veldspar", "inventory_type"),
+                 60003760: ("Jita IV - Moon 4 - Caldari Navy Assembly Plant", "station"),
+                 30000142: ("Jita", "solar_system"), 98000001: ("Test Corp", "corporation")}
+        return [{"id": i, "name": known[i][0], "category": known[i][1]}
+                for i in json_data if i in known]
+
+
+def make_token(cid: int, name: str, scopes=SCOPES) -> TokenData:
+    return TokenData(character_id=cid, character_name=name, access_token="a",
+                     refresh_token="r", expires_at=time.time() + 3600, scopes=list(scopes))
+
+
+@pytest.fixture
+def env(tmp_path):
+    tokens_path = tmp_path / "tokens.json"
+    store = TokenStore(str(tokens_path))
+    store.save_token(make_token(MAIN, "Main Pilot"))
+    store.save_token(make_token(ALT, "Alt Pilot"))
+    config = AppConfig(eve_sso=SSOConfig(client_id="cid", scopes=SCOPES,
+                                         callback_url="https://mcp.example/callback"),
+                       token_storage=TokenStorageConfig(path=str(tokens_path)))
+    db = Database(tmp_path / "dashboard.db")
+    syncer = Syncer(db, lambda: config, client_factory=FakeClient)
+    return {"config": config, "db": db, "syncer": syncer, "tmp": tmp_path,
+            "store_path": str(tokens_path)}
+
+
+def test_sync_and_income_rules(env):
+    db, syncer = env["db"], env["syncer"]
+    syncer.run_once()
+
+    assert {r["name"] for r in db.query("SELECT name FROM characters")} == {"Main Pilot", "Alt Pilot"}
+    assert db.scalar("SELECT COUNT(*) FROM journal") == 7
+    assert db.scalar("SELECT name FROM names WHERE id = 34") == "Tritanium"
+
+    ov = queries.overview(db, MONTH)
+    # bounty 30M + 10M, market sale 100M, mining 100k * 20 = 2M.
+    # Escrow refund and the MAIN -> ALT donation are not income.
+    assert ov["total"].total == pytest.approx(142_000_000)
+    assert {s.key: s.value for s in ov["by_source"]} == pytest.approx(
+        {"Ratting": 40e6, "Mercato": 100e6, "Mining": 2e6})
+    assert ov["expenses"] == pytest.approx(4_000_000)  # tax only, donation is internal
+    assert ov["best_hour"].category == "Mercato"
+
+    wealth = queries.wealth_now(db)
+    assert wealth[MAIN]["wallet"] == 1e9
+    assert wealth[MAIN]["assets"] == pytest.approx(5_000_000)  # 1M Tritanium * 5
+
+    m = queries.market_summary(db, MONTH)
+    assert m["sold"] == pytest.approx(100_000_000)
+    assert m["top_sold"][0]["name"] == "Tritanium"
+
+    a = queries.asset_view(db, search="trit")
+    assert a["by_location"][0]["name"].startswith("Jita IV")
+    assert len(a["search"]) == 1
+
+
+def test_sync_respects_expiry_and_trigger(env):
+    syncer = env["syncer"]
+    syncer.run_once()
+    FakeClient.calls.clear()
+    syncer.run_once()
+    assert FakeClient.calls == []  # everything cached
+    syncer.trigger(MAIN)
+    syncer.run_once()
+    assert any(f"/characters/{MAIN}/wallet/" in c for c in FakeClient.calls)
+    assert not any(f"/characters/{ALT}/" in c for c in FakeClient.calls)
+
+
+def test_missing_scope_is_reported(env, tmp_path):
+    TokenStore(env["store_path"]).save_token(
+        make_token(ALT, "Alt Pilot", scopes=[s for s in SCOPES if "mining" not in s]))
+    env["syncer"].run_once()
+    row = env["db"].one("SELECT last_error FROM sync_state WHERE character_id=? AND "
+                        "dataset='mining'", (ALT,))
+    assert "esi-industry.read_character_mining.v1" in row["last_error"]
+
+
+# ── web app ─────────────────────────────────────────────────────
+
+@pytest.fixture(params=[False, True], ids=["mcp-callback", "own-callback"])
+def web(env, monkeypatch, request):
+    settings = DashboardSettings(public_url="https://dash.example", db_path=str(env["tmp"] / "x.db"),
+                                 secret="s" * 32, sync_enabled=False, setup_key="setup",
+                                 own_callback=request.param)
+    app = create_app(settings, load_config=lambda: env["config"], db=env["db"],
+                     syncer=env["syncer"])
+    env["syncer"].run_once()
+
+    exchanged: dict = {}
+
+    def fake_exchange(self, code, verifier, save=True):
+        token = exchanged[code]
+        if save:
+            self.token_store.save_token(token)
+        return token
+
+    monkeypatch.setattr(EVEAuth, "_exchange_code", fake_exchange)
+    client = TestClient(app, base_url="https://dash.example")
+    client.expected_redirect = ("https://dash.example/auth/callback" if request.param
+                                else "https://mcp.example/callback")
+    return client, exchanged
+
+
+def sso(client, exchanged, token, start="/login"):
+    r = client.post(start, follow_redirects=False)
+    assert r.status_code == 303, r.text
+    q = parse_qs(urlparse(r.headers["location"]).query)
+    assert q["redirect_uri"] == [client.expected_redirect]
+    assert q["state"][0].startswith("dash-")
+    code = f"code-{token.character_id}"
+    exchanged[code] = token
+    return client.get(f"/auth/callback?code={code}&state={q['state'][0]}", follow_redirects=False)
+
+
+def test_pages_require_login(web):
+    client, _ = web
+    for path in ("/", "/finanze", "/mercato", "/asset", "/personaggi"):
+        r = client.get(path, follow_redirects=False)
+        assert r.status_code == 303 and r.headers["location"] == "/login"
+
+
+def test_stranger_cannot_log_in_and_is_not_stored(web, env):
+    client, exchanged = web
+    r = sso(client, exchanged, make_token(STRANGER, "Stranger"))
+    assert r.status_code == 403
+    assert STRANGER not in TokenStore(env["store_path"]).get_all()
+
+
+def test_login_pages_and_add_character(web, env):
+    client, exchanged = web
+    r = sso(client, exchanged, make_token(MAIN, "Main Pilot"))
+    assert r.status_code == 303 and r.headers["location"] == "/"
+    for path in ("/", "/?tab=Ratting", "/finanze", f"/finanze?cat=Mercato&char={MAIN}",
+                 "/mercato", "/asset?q=trit", "/personaggi"):
+        page = client.get(path)
+        assert page.status_code == 200, path
+    assert "142.00 M ISK" in client.get("/").text
+    assert "Tritanium" in client.get("/asset?q=trit").text
+
+    r = sso(client, exchanged, make_token(STRANGER, "New Alt"), start="/personaggi/aggiungi")
+    assert r.status_code == 303 and r.headers["location"].startswith("/personaggi?added=")
+    assert STRANGER in TokenStore(env["store_path"]).get_all()
+
+
+def test_cross_origin_post_refused(web):
+    client, exchanged = web
+    sso(client, exchanged, make_token(MAIN, "Main Pilot"))
+    r = client.post("/sync", headers={"origin": "https://evil.example"}, follow_redirects=False)
+    assert r.status_code == 403
+
+
+def test_setup_mode_needs_key(env, monkeypatch, tmp_path):
+    empty = tmp_path / "empty.json"
+    config = AppConfig(eve_sso=SSOConfig(client_id="cid", scopes=SCOPES),
+                       token_storage=TokenStorageConfig(path=str(empty)))
+    settings = DashboardSettings(public_url="https://dash.example", secret="s" * 32,
+                                 sync_enabled=False, setup_key="setup")
+    app = create_app(settings, load_config=lambda: config, db=env["db"],
+                     syncer=Syncer(env["db"], lambda: config, client_factory=FakeClient))
+    client = TestClient(app, base_url="https://dash.example")
+    assert "Chiave di setup" in client.get("/login").text
+    assert client.post("/login", data={"key": "nope"}, follow_redirects=False).status_code == 401
+    r = client.post("/login", data={"key": "setup"}, follow_redirects=False)
+    assert r.status_code == 303 and "login.eveonline.com" in r.headers["location"]

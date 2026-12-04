@@ -22,3 +22,5 @@ facilities.json
 data/
 tokens.json.lock
 tokens.json.tmp
+dashboard.db*
+dashboard_secret

@@ -1,0 +1,172 @@
+"""SQLite storage for the dashboard (history of journal, transactions, snapshots).
+
+ESI only returns the last ~30 days of wallet journal and mining ledger, so
+everything synced is kept here and grows into a long-term history.
+"""
+
+from __future__ import annotations
+
+import sqlite3
+import threading
+from contextlib import contextmanager
+from pathlib import Path
+from typing import Iterator
+
+SCHEMA = """
+PRAGMA journal_mode = WAL;
+
+CREATE TABLE IF NOT EXISTS characters (
+    character_id     INTEGER PRIMARY KEY,
+    name             TEXT NOT NULL,
+    corporation_id   INTEGER,
+    alliance_id      INTEGER,
+    updated_at       TEXT
+);
+
+CREATE TABLE IF NOT EXISTS journal (
+    id               INTEGER NOT NULL,
+    character_id     INTEGER NOT NULL,
+    date             TEXT NOT NULL,           -- ISO 8601 UTC
+    ref_type         TEXT NOT NULL,
+    category         TEXT NOT NULL,
+    amount           REAL NOT NULL DEFAULT 0,
+    balance          REAL,
+    first_party_id   INTEGER,
+    second_party_id  INTEGER,
+    description      TEXT,
+    reason           TEXT,
+    context_id       INTEGER,
+    context_id_type  TEXT,
+    tax              REAL,
+    PRIMARY KEY (character_id, id)
+);
+CREATE INDEX IF NOT EXISTS journal_date ON journal(date);
+
+CREATE TABLE IF NOT EXISTS transactions (
+    transaction_id   INTEGER NOT NULL,
+    character_id     INTEGER NOT NULL,
+    date             TEXT NOT NULL,
+    type_id          INTEGER NOT NULL,
+    quantity         INTEGER NOT NULL,
+    unit_price       REAL NOT NULL,
+    client_id        INTEGER,
+    location_id      INTEGER,
+    is_buy           INTEGER NOT NULL,
+    is_personal      INTEGER,
+    journal_ref_id   INTEGER,
+    PRIMARY KEY (character_id, transaction_id)
+);
+CREATE INDEX IF NOT EXISTS transactions_date ON transactions(date);
+
+CREATE TABLE IF NOT EXISTS assets (
+    item_id          INTEGER PRIMARY KEY,
+    character_id     INTEGER NOT NULL,
+    type_id          INTEGER NOT NULL,
+    location_id      INTEGER NOT NULL,
+    location_type    TEXT,
+    location_flag    TEXT,
+    quantity         INTEGER NOT NULL,
+    is_singleton     INTEGER,
+    is_blueprint_copy INTEGER
+);
+CREATE INDEX IF NOT EXISTS assets_char ON assets(character_id);
+
+CREATE TABLE IF NOT EXISTS orders (
+    order_id         INTEGER PRIMARY KEY,
+    character_id     INTEGER NOT NULL,
+    type_id          INTEGER NOT NULL,
+    location_id      INTEGER,
+    region_id        INTEGER,
+    price            REAL,
+    volume_remain    INTEGER,
+    volume_total     INTEGER,
+    is_buy_order     INTEGER,
+    issued           TEXT,
+    duration         INTEGER,
+    escrow           REAL
+);
+
+CREATE TABLE IF NOT EXISTS mining (
+    character_id     INTEGER NOT NULL,
+    date             TEXT NOT NULL,           -- YYYY-MM-DD
+    solar_system_id  INTEGER NOT NULL,
+    type_id          INTEGER NOT NULL,
+    quantity         INTEGER NOT NULL,
+    PRIMARY KEY (character_id, date, solar_system_id, type_id)
+);
+
+CREATE TABLE IF NOT EXISTS snapshots (
+    character_id     INTEGER NOT NULL,
+    date             TEXT NOT NULL,           -- YYYY-MM-DD, last value of the day
+    wallet           REAL,
+    assets_value     REAL,
+    PRIMARY KEY (character_id, date)
+);
+
+CREATE TABLE IF NOT EXISTS prices (
+    type_id          INTEGER PRIMARY KEY,
+    average_price    REAL,
+    adjusted_price   REAL
+);
+
+CREATE TABLE IF NOT EXISTS names (
+    id               INTEGER PRIMARY KEY,
+    name             TEXT NOT NULL,
+    category         TEXT,
+    system_id        INTEGER
+);
+
+CREATE TABLE IF NOT EXISTS sync_state (
+    character_id     INTEGER NOT NULL,        -- 0 for global datasets
+    dataset          TEXT NOT NULL,
+    last_ok          TEXT,
+    next_due         TEXT,
+    last_error       TEXT,
+    PRIMARY KEY (character_id, dataset)
+);
+"""
+
+
+class Database:
+    """Thin wrapper: one connection per thread, schema created on open."""
+
+    def __init__(self, path: str | Path):
+        self.path = str(path)
+        self._local = threading.local()
+        if self.path != ":memory:":
+            Path(self.path).parent.mkdir(parents=True, exist_ok=True)
+        with self.connect() as conn:
+            conn.executescript(SCHEMA)
+
+    def _conn(self) -> sqlite3.Connection:
+        conn = getattr(self._local, "conn", None)
+        if conn is None:
+            conn = sqlite3.connect(self.path, timeout=30, check_same_thread=False)
+            conn.row_factory = sqlite3.Row
+            conn.execute("PRAGMA foreign_keys = ON")
+            conn.execute("PRAGMA busy_timeout = 30000")
+            self._local.conn = conn
+        return conn
+
+    @contextmanager
+    def connect(self) -> Iterator[sqlite3.Connection]:
+        """Connection inside a transaction (commit on success, rollback on error)."""
+        conn = self._conn()
+        try:
+            yield conn
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
+
+    def query(self, sql: str, params: tuple | dict = ()) -> list[sqlite3.Row]:
+        return self._conn().execute(sql, params).fetchall()
+
+    def one(self, sql: str, params: tuple | dict = ()) -> sqlite3.Row | None:
+        return self._conn().execute(sql, params).fetchone()
+
+    def scalar(self, sql: str, params: tuple | dict = (), default=None):
+        row = self.one(sql, params)
+        if row is None or row[0] is None:
+            return default
+        return row[0]

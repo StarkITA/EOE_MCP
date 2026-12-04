@@ -15,3 +15,5 @@ tokens.json
 facilities.json
 *.token
 .env
+dashboard.db*
+dashboard_secret

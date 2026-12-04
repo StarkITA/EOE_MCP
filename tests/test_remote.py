@@ -153,3 +153,15 @@ def test_login_key_separate_from_mcp_token(monkeypatch):
     monkeypatch.delenv("EVE_MCP_LOGIN_KEY")
     monkeypatch.setenv("EVE_MCP_AUTH_TOKEN", "mcp-token")
     assert RemoteSettings.from_env_and_args([]).effective_login_key == "mcp-token"
+
+
+def test_callback_forwards_dashboard_logins(monkeypatch):
+    client = _login_client(monkeypatch, None)
+    monkeypatch.setenv("EVE_DASHBOARD_PUBLIC_URL", "https://dash.example/")
+    r = client.get("/callback?code=abc&state=dash-xyz")
+    assert r.status_code == 303
+    assert r.headers["location"] == "https://dash.example/auth/callback?code=abc&state=dash-xyz"
+    # Other states are still handled by the MCP itself.
+    assert client.get("/callback?code=abc&state=other").status_code == 400
+    monkeypatch.delenv("EVE_DASHBOARD_PUBLIC_URL")
+    assert client.get("/callback?code=abc&state=dash-xyz").status_code == 400

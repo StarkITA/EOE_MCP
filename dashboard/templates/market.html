@@ -1,0 +1,57 @@
+{% extends "base.html" %}
+{% from "_filters.html" import month_select, char_select %}
+{% block title %}Mercato · EVE Dashboard{% endblock %}
+{% block content %}
+<div class="head">
+  <div><h1>Mercato</h1><div class="sub">Transazioni e ordini · <b>{{ ym|month_label }}</b></div></div>
+  <form class="filters" method="get">{{ month_select(months, ym) }}{{ char_select(chars, char) }}</form>
+</div>
+
+<div class="grid g4" style="margin-bottom:18px">
+  <div class="tile"><div class="k">Vendite</div><div class="v accent">{{ m.sold|isk }} ISK</div><div class="s">lordo, {{ m.n }} transazioni</div></div>
+  <div class="tile"><div class="k">Acquisti</div><div class="v">{{ m.bought|isk }} ISK</div></div>
+  <div class="tile"><div class="k">Tasse e broker</div><div class="v">{{ m.fees|isk }} ISK</div><div class="s">sales tax + broker fee</div></div>
+  <div class="tile"><div class="k">Vendite − acquisti − tasse</div>{% set net = m.sold - m.bought - m.fees %}<div class="v {{ 'pos' if net >= 0 else 'neg' }}">{{ net|isk }} ISK</div><div class="s">flusso di cassa, non profitto per articolo</div></div>
+</div>
+
+<div class="split">
+  {% for title, items in [('Più venduti', m.top_sold), ('Più comprati', m.top_bought)] %}
+  <section class="panel">
+    <h2>{{ title }}</h2>
+    <table>
+      <tr><th></th><th>Articolo</th><th class="num">Quantità</th><th class="num">Prezzo medio</th><th class="num">Totale</th></tr>
+      {% for it in items %}<tr><td class="icon"><img src="{{ IMAGE_SERVER }}/types/{{ it.type_id }}/icon?size=32" alt="" loading="lazy"></td><td>{{ it.name }}</td><td class="num">{{ '{:,}'.format(it.qty) }}</td><td class="num">{{ it.avg_price|isk }}</td><td class="num">{{ it.value|isk }}</td></tr>
+      {% else %}<tr><td colspan="5" class="muted">Nessuna transazione.</td></tr>{% endfor %}
+    </table>
+  </section>
+  {% endfor %}
+</div>
+
+<section class="panel">
+  <h2>Ordini aperti ({{ orders|length }})</h2>
+  <div class="table-scroll"><table>
+    <tr><th></th><th>Articolo</th><th>Tipo</th><th>Personaggio</th><th>Luogo</th><th class="num">Prezzo</th><th class="num">Rimanenti</th><th class="num">Valore</th></tr>
+    {% for o in orders %}
+    <tr><td class="icon"><img src="{{ IMAGE_SERVER }}/types/{{ o.type_id }}/icon?size=32" alt="" loading="lazy"></td>
+      <td>{{ o.type_name }}</td><td><span class="tag">{{ 'Acquisto' if o.is_buy_order else 'Vendita' }}</span></td>
+      <td>{{ o.character_name }}</td><td class="muted">{{ o.location_name }}</td>
+      <td class="num">{{ '{:,.2f}'.format(o.price) }}</td><td class="num">{{ '{:,}'.format(o.volume_remain) }} / {{ '{:,}'.format(o.volume_total) }}</td>
+      <td class="num">{{ (o.price * o.volume_remain)|isk }}</td></tr>
+    {% else %}<tr><td colspan="8" class="muted">Nessun ordine aperto.</td></tr>{% endfor %}
+  </table></div>
+</section>
+
+<section class="panel">
+  <h2>Ultime transazioni</h2>
+  <div class="table-scroll"><table>
+    <tr><th>Data (UTC)</th><th>Personaggio</th><th></th><th>Articolo</th><th>Tipo</th><th class="num">Quantità</th><th class="num">Prezzo</th><th class="num">Totale</th><th>Luogo</th></tr>
+    {% for t in m.recent %}
+    <tr><td class="muted">{{ t.date[:16]|replace('T', ' ') }}</td><td>{{ t.character_name }}</td>
+      <td class="icon"><img src="{{ IMAGE_SERVER }}/types/{{ t.type_id }}/icon?size=32" alt="" loading="lazy"></td>
+      <td>{{ t.type_name }}</td><td><span class="tag">{{ 'Acquisto' if t.is_buy else 'Vendita' }}</span></td>
+      <td class="num">{{ '{:,}'.format(t.quantity) }}</td><td class="num">{{ '{:,.2f}'.format(t.unit_price) }}</td>
+      <td class="num {{ 'neg' if t.is_buy else 'pos' }}">{{ (t.quantity * t.unit_price)|isk }}</td><td class="muted">{{ t.location_name }}</td></tr>
+    {% else %}<tr><td colspan="9" class="muted">Nessuna transazione in questo mese.</td></tr>{% endfor %}
+  </table></div>
+</section>
+{% endblock %}

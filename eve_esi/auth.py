@@ -207,9 +207,15 @@ class EVEAuth:
 
         return f"{ESI_AUTH_URL}?{urlencode(params)}", code_verifier
 
-    def complete_login(self, code: str, code_verifier: Optional[str]) -> TokenData:
-        """Exchange the callback's authorization code for tokens and store them."""
-        return self._exchange_code(code, code_verifier)
+    def complete_login(
+        self, code: str, code_verifier: Optional[str], save: bool = True
+    ) -> TokenData:
+        """Exchange the callback's authorization code for tokens and store them.
+
+        With ``save=False`` the token is returned without being stored, so the
+        caller can decide first whether the character may be linked.
+        """
+        return self._exchange_code(code, code_verifier, save=save)
 
     def login_manual(self, read_redirect: Callable[[str], str]) -> TokenData:
         """Login without a local callback server (headless/remote machines).
@@ -269,7 +275,9 @@ class EVEAuth:
         # Exchange code for tokens
         return self.complete_login(_CallbackHandler.auth_code, code_verifier)
 
-    def _exchange_code(self, code: str, code_verifier: str | None) -> TokenData:
+    def _exchange_code(
+        self, code: str, code_verifier: str | None, save: bool = True
+    ) -> TokenData:
         """Exchange authorization code for access and refresh tokens."""
         headers = {"Content-Type": "application/x-www-form-urlencoded"}
 
@@ -308,7 +316,8 @@ class EVEAuth:
             expires_at=time.time() + token_resp["expires_in"],
             scopes=char_info.get("scopes", []),
         )
-        self.token_store.save_token(token)
+        if save:
+            self.token_store.save_token(token)
         return token
 
     def _refresh_token(self, token: TokenData) -> TokenData:

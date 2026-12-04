@@ -19,6 +19,7 @@ This is a Python package that interfaces with the EVE Online ESI API via OAuth2 
   - `facilities.py` - Saved industry facility profiles (structure, system, rigs, tax) in `facilities.json`
   - `industry_calc.py` - Pure industry formulas: materials (ME), time (TE/skills), job cost, profit
 - `Dockerfile`, `docker-compose.yml`, `.env.example` - Container setup (Streamable HTTP on :8000 by default, for a reverse proxy); persistent files (config, tokens, facilities, SDE cache) live in the `/data` volume, which is the working directory; `docker-entrypoint.sh` fixes `/data` ownership and drops root to PUID:PGID
+- `dashboard/` - Web dashboard (`eve-dashboard`, port 8001, own domain): Starlette + Jinja2 pages, EVE SSO login with signed-cookie session, SQLite history (`dashboard.db`), background ESI sync (`sync.py`), aggregations (`queries.py`), server-side SVG charts; shares `config.yaml`/`tokens.json` with the MCP; SSO reuses the MCP callback by default (`mcp_server.py` forwards `state=dash-*` to the dashboard)
 - `tests/` - pytest suite (`python -m pytest`); SDE fixtures in `tests/fixtures/sde/`
 
 ## Scripts Folder
