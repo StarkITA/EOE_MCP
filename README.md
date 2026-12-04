@@ -320,10 +320,10 @@ Register **exactly the same** callback URL in your application at [developers.ev
 ```bash
 docker compose up -d --build
 docker compose logs -f        # "Uvicorn running on http://0.0.0.0:8000"
-curl http://127.0.0.1:12430/health
+curl http://<docker-host>:12430/health
 ```
 
-Compose publishes the port on `127.0.0.1:12430` only (change with `EVE_MCP_PUBLISH_PORT`), for a proxy on the same host. If your proxy runs in a container, attach both to one Docker network instead and proxy to `http://eve-mcp:8000`.
+Compose publishes the MCP on port 12430 and the dashboard on 12431 (`12430:8000`, `12431:8001`; edit `docker-compose.yml` to change them). They listen on all interfaces so a proxy on another host can reach them: if the Docker host is reachable from the internet, allow only your proxy with a firewall. If your proxy runs in a container on the same host, you can attach both to one Docker network instead and proxy to `http://eve-mcp:8000`.
 
 Without Compose:
 
@@ -335,13 +335,13 @@ docker run -d --name eve-mcp --restart unless-stopped \
 
 **3. Configure the reverse proxy**
 
-Forward your HTTPS host to `http://127.0.0.1:12430` (compose default). Two things matter for MCP: don't buffer responses (replies can be streamed as server-sent events) and allow long-lived requests.
+Forward your HTTPS host to `http://<docker-host>:12430`. Two things matter for MCP: don't buffer responses (replies can be streamed as server-sent events) and allow long-lived requests.
 
 Caddy:
 
 ```caddy
 eve.example.com {
-    reverse_proxy 127.0.0.1:12430 {
+    reverse_proxy <docker-host>:12430 {
         flush_interval -1
     }
 }
@@ -356,7 +356,7 @@ server {
     # ssl_certificate ... ;
 
     location / {
-        proxy_pass http://127.0.0.1:12430;
+        proxy_pass http://<docker-host>:12430;
         proxy_http_version 1.1;
         proxy_set_header Host $host;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
@@ -507,11 +507,9 @@ character is linked at all, the first login needs `EVE_DASHBOARD_SETUP_KEY`
    `data/config.yaml` (it's in `config.example.yaml`). Characters log in again
    once to grant it; until then the mining tab stays empty and Personaggi
    shows the missing scope.
-2. In `.env`: `EVE_DASHBOARD_PUBLIC_URL=https://<dashboard-domain>`. Optionally
-   choose the published ports with `EVE_MCP_PUBLISH_PORT` /
-   `EVE_DASHBOARD_PUBLISH_PORT` (and `EVE_MCP_BIND` / `EVE_DASHBOARD_BIND`).
+2. In `.env`: `EVE_DASHBOARD_PUBLIC_URL=https://<dashboard-domain>`.
 3. `docker compose up -d --build` starts both services; point the dashboard
-   domain on your proxy at `http://127.0.0.1:<EVE_DASHBOARD_PUBLISH_PORT>/`.
+   domain on your proxy at `http://<docker-host>:12431/`.
 
 **SSO callback.** No new callback URL is needed: the dashboard sends EVE the
 MCP's `callback_url` from `config.yaml`, with a state starting `dash-`. The MCP
@@ -533,8 +531,6 @@ that, set `EVE_DASHBOARD_OWN_CALLBACK=1` and register
 | `EVE_DASHBOARD_SYNC_INTERVAL` | `60` | Seconds between sync checks |
 | `EVE_DASHBOARD_SYNC` | `1` | `0` disables the background sync |
 | `EVE_DASHBOARD_HOST` / `_PORT` | `0.0.0.0` / `8001` in Docker | Listen address inside the container |
-| `EVE_DASHBOARD_BIND` / `_PUBLISH_PORT` | `127.0.0.1` / `12431` | Host address/port in docker-compose |
-| `EVE_MCP_BIND` / `EVE_MCP_PUBLISH_PORT` | `127.0.0.1` / `12430` | Same for the MCP service |
 
 Unlinking a character on Personaggi removes its token from `tokens.json`, so
 it disappears from the MCP too; its history stays in the database.
@@ -1053,7 +1049,7 @@ eve-esi-tool/
 ├── config.yaml            # Your config (not committed)
 ├── tokens.json            # OAuth tokens (not committed)
 ├── Dockerfile             # Container image (data in /data)
-├── docker-compose.yml     # Compose setup (HTTP on 127.0.0.1:12430 + dashboard 12431, ./data volume)
+├── docker-compose.yml     # Compose setup (MCP on port 12430, dashboard on 12431, ./data volume)
 ├── .env.example           # Settings for remote/HTTP mode
 ├── dashboard/             # Web dashboard: SSO login, SQLite history, sync, pages
 ├── tests/                 # pytest suite
