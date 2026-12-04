@@ -92,11 +92,20 @@ def test_sso_callback_route(tmp_path, monkeypatch):
             character_id, character_name = 42, "Lorenzo <Alt>"
         monkeypatch.setattr(EVEAuth, "complete_login", lambda self, code, v: Tok())
 
+        class PublicClient:
+            def get(self, path, authenticated=True, params=None):
+                return {"corporation_id": 98000001}
+
+            def post(self, path, json_data=None, authenticated=True):
+                return [{"id": 98000001, "name": "Sample Corp"}]
+        monkeypatch.setattr(mcp_server, "_get_public_client", lambda: PublicClient())
+
         state = mcp_server._pending_logins.start(FakeAuth()).split("state=")[1]
         assert client.get("/health").json() == {"status": "ok"}
         assert client.get("/cb?code=c&state=wrong").status_code == 400
         r = client.get(f"/cb?code=c&state={state}")
         assert r.status_code == 200 and "Lorenzo &lt;Alt&gt;" in r.text
+        assert "/characters/42/portrait" in r.text and "Sample Corp" in r.text
         assert client.get(f"/cb?code=c&state={state}").status_code == 400  # single use
         assert client.get("/cb?error=access_denied").status_code == 400
     finally:

@@ -7,7 +7,6 @@ Run with:
 
 from __future__ import annotations
 
-import html
 import json
 import sys
 import time
@@ -1166,26 +1165,24 @@ def _register_http_routes(callback_path: str) -> None:
     async def sso_callback(request: Request) -> HTMLResponse:
         import anyio
         from eve_esi.auth import EVEAuth
+        from eve_esi.login_page import fetch_identity, render_error, render_success
 
         params = request.query_params
         if "error" in params:
-            msg = html.escape(params.get("error_description", params["error"]))
-            return HTMLResponse(f"<h1>Login failed</h1><p>{msg}</p>", status_code=400)
+            msg = params.get("error_description", params["error"])
+            return HTMLResponse(render_error(msg), status_code=400)
         found, verifier = _pending_logins.pop(params.get("state"))
         if not found or "code" not in params:
-            return HTMLResponse(
-                "<h1>Login failed</h1><p>Unknown or expired login. "
-                "Ask the assistant for a new login link.</p>", status_code=400)
+            return HTMLResponse(render_error("Unknown or expired login link."), status_code=400)
         auth = EVEAuth(_get_config())
         try:
             token = await anyio.to_thread.run_sync(auth.complete_login, params["code"], verifier)
         except Exception as e:  # noqa: BLE001 - shown to the user
-            return HTMLResponse(f"<h1>Login failed</h1><p>{html.escape(str(e))}</p>", status_code=400)
+            return HTMLResponse(render_error(str(e)), status_code=400)
         _clients.pop(token.character_id, None)
-        name = html.escape(token.character_name)
-        return HTMLResponse(
-            f"<h1>Logged in as {name}</h1><p>You can close this window "
-            "and return to your assistant.</p>")
+        ident = await anyio.to_thread.run_sync(
+            fetch_identity, _get_public_client(), token.character_id, token.character_name)
+        return HTMLResponse(render_success(ident))
 
 
 def main():
