@@ -37,8 +37,8 @@ services:
     volumes:
       - ./data:/data
     ports:
-      # Host side from .env: EVE_DASHBOARD_BIND (default 127.0.0.1) : EVE_DASHBOARD_PUBLISH_PORT (default 8001)
-      - "${EVE_DASHBOARD_BIND:-127.0.0.1}:${EVE_DASHBOARD_PUBLISH_PORT:-8001}:8001"
+      # Host side from .env: EVE_DASHBOARD_BIND (default 127.0.0.1) : EVE_DASHBOARD_PUBLISH_PORT (default 12430)
+      - "${EVE_DASHBOARD_BIND:-127.0.0.1}:${EVE_DASHBOARD_PUBLISH_PORT:-12430}:8001"
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8001/health', timeout=4)"]
       interval: 30s

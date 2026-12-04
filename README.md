@@ -467,7 +467,7 @@ Your data folder is untouched. The SDE inside it updates itself (see the [Indust
 A separate web app (`dashboard/`, command `eve-dashboard`) shows the combined
 finances and assets of all your linked characters, with a per-character
 breakdown. It runs next to the MCP server, on its **own domain and port**
-(8001), and shares the MCP's `config.yaml` and `tokens.json`: a character
+(8001 in the container, published on host port 12430), and shares the MCP's `config.yaml` and `tokens.json`: a character
 linked in one shows up in the other, and token refreshes are safe across the
 two processes (file lock on `tokens.json`).
 
@@ -533,7 +533,7 @@ that, set `EVE_DASHBOARD_OWN_CALLBACK=1` and register
 | `EVE_DASHBOARD_SYNC_INTERVAL` | `60` | Seconds between sync checks |
 | `EVE_DASHBOARD_SYNC` | `1` | `0` disables the background sync |
 | `EVE_DASHBOARD_HOST` / `_PORT` | `0.0.0.0` / `8001` in Docker | Listen address inside the container |
-| `EVE_DASHBOARD_BIND` / `_PUBLISH_PORT` | `127.0.0.1` / `8001` | Host address/port in docker-compose |
+| `EVE_DASHBOARD_BIND` / `_PUBLISH_PORT` | `127.0.0.1` / `12430` | Host address/port in docker-compose |
 | `EVE_MCP_BIND` / `EVE_MCP_PUBLISH_PORT` | `127.0.0.1` / `8000` | Same for the MCP service |
 
 Unlinking a character on Personaggi removes its token from `tokens.json`, so
