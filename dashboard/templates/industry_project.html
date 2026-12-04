@@ -18,7 +18,8 @@
       {% else %}<tr><td colspan="4" class="muted">Aggiungi un prodotto qui sotto.</td></tr>{% endfor %}
     </table>
     <form method="post" action="/industria/progetti/{{ project.id }}/oggetti" class="inline">
-      <input type="text" name="item" placeholder="Nome esatto, es. Ishtar o Capital Armor Plates" required style="flex:1">
+      <input type="text" name="item" placeholder="Scrivi per cercare, es. Ishtar o Capital Armor Plates" required style="flex:1" list="product-options" autocomplete="off" data-suggest="/industria/prodotti">
+      <datalist id="product-options"></datalist>
       <input type="text" name="quantity" value="1" size="6" aria-label="Quantità">
       <button type="submit">Aggiungi</button>
     </form>

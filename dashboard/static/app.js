@@ -27,4 +27,29 @@
   // Auto-submit filter selects.
   document.querySelectorAll("form.filters select").forEach((s) =>
     s.addEventListener("change", () => s.form.submit()));
+  // Autocomplete from a JSON endpoint into the input's datalist.
+  document.querySelectorAll("input[data-suggest]").forEach((input) => {
+    const list = document.getElementById(input.getAttribute("list"));
+    let timer = null, last = "";
+    input.addEventListener("input", () => {
+      clearTimeout(timer);
+      const q = input.value.trim();
+      if (q.length < 2 || q === last) return;
+      timer = setTimeout(async () => {
+        last = q;
+        try {
+          const r = await fetch(input.dataset.suggest + "?q=" + encodeURIComponent(q),
+                                { credentials: "same-origin" });
+          if (!r.ok) return;
+          const items = await r.json();
+          list.replaceChildren(...items.map((it) => {
+            const o = document.createElement("option");
+            o.value = it.name;
+            o.label = it.activity === "reaction" ? "Reazione" : "Manufacture";
+            return o;
+          }));
+        } catch (e) { /* offline: keep typing by hand */ }
+      }, 150);
+    });
+  });
 })();

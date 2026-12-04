@@ -275,3 +275,21 @@ def test_structure_search_page(iweb, monkeypatch):
                    "&system_id=30004345&system_name=5LJ-MD&structure_id=1035000000001")
     assert r.status_code == 200
     assert 'value="raitaru" selected' in r.text or "raitaru" in r.text
+
+
+def test_product_autocomplete(iweb, ienv, sde):
+    names = [p["name"] for p in ind.search_products(sde, "ri")]
+    assert names[0] == "Rifter"  # prefix match first
+    assert "Tungsten Carbide Armor Plate" not in names
+    assert all("blueprint" not in n.lower() for n in names)
+    assert ind.search_products(sde, "fuller") == [
+        {"name": "Fullerides", "type_id": 16679, "activity": "reaction"}]
+    assert ind.search_products(sde, "TRIT") == []  # raw material, not buildable
+    assert ind.search_products(sde, "r") == []     # too short
+
+    client, _ = iweb
+    r = client.get("/industria/prodotti?q=wol")
+    assert r.json() == [{"name": "Wolf", "type_id": 11371, "activity": "manufacturing"}]
+    pid = ind.create_project(ienv["db"], "x", None, None, True, False)
+    page = client.get(f"/industria/progetti/{pid}").text
+    assert 'data-suggest="/industria/prodotti"' in page and 'list="product-options"' in page
