@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import contextlib
 import hashlib
 import json
 import os
@@ -36,9 +37,17 @@ class TokenData(BaseModel):
         return time.time() >= self.expires_at - 60  # 60s buffer
 
 
-# tokens.json is shared by every client; lookups for several characters can run
-# in parallel threads, so writes are serialized.
+# tokens.json is shared by every client, by threads, and possibly by other
+# processes (e.g. a dashboard). EVE refresh tokens rotate, so two parallel
+# refreshes of the same character would invalidate each other: refreshes and
+# writes are serialized with a thread lock plus an OS file lock (POSIX).
 _TOKEN_FILE_LOCK = threading.RLock()
+_lock_state = threading.local()
+
+try:
+    import fcntl
+except ImportError:  # Windows: thread lock only
+    fcntl = None  # type: ignore[assignment]
 
 
 class TokenStore:
@@ -61,8 +70,34 @@ class TokenStore:
 
     def _save(self) -> None:
         data = {str(k): v.model_dump() for k, v in self._tokens.items()}
-        with open(self.path, "w") as f:
+        tmp = self.path.with_name(self.path.name + ".tmp")
+        with open(tmp, "w") as f:
             json.dump(data, f, indent=2)
+        os.replace(tmp, self.path)  # atomic: readers never see a partial file
+
+    def reload(self) -> None:
+        """Re-read the file (another client or process may have changed it)."""
+        with self.lock():
+            self._load()
+
+    @contextlib.contextmanager
+    def lock(self):
+        """Exclusive lock across threads and processes; re-entrant per thread."""
+        with _TOKEN_FILE_LOCK:
+            depth = getattr(_lock_state, "depth", 0)
+            fh = None
+            if depth == 0 and fcntl is not None:
+                self.path.parent.mkdir(parents=True, exist_ok=True)
+                fh = open(self.path.with_name(self.path.name + ".lock"), "a")
+                fcntl.flock(fh, fcntl.LOCK_EX)
+            _lock_state.depth = depth + 1
+            try:
+                yield
+            finally:
+                _lock_state.depth = depth
+                if fh is not None:
+                    fcntl.flock(fh, fcntl.LOCK_UN)
+                    fh.close()
 
     def get(self, character_id: int) -> Optional[TokenData]:
         return self._tokens.get(character_id)
@@ -72,13 +107,13 @@ class TokenStore:
 
     def save_token(self, token: TokenData) -> None:
         # Reload first: several stores (one per client) may share the file.
-        with _TOKEN_FILE_LOCK:
+        with self.lock():
             self._load()
             self._tokens[token.character_id] = token
             self._save()
 
     def remove(self, character_id: int) -> None:
-        with _TOKEN_FILE_LOCK:
+        with self.lock():
             self._load()
             self._tokens.pop(character_id, None)
             self._save()
@@ -133,7 +168,12 @@ class EVEAuth:
         if token is None:
             return None
         if token.is_expired:
-            token = self._refresh_token(token)
+            with self.token_store.lock():
+                # Another thread/process may have refreshed it meanwhile.
+                self.token_store.reload()
+                token = self.token_store.get(character_id)
+                if token is not None and token.is_expired:
+                    token = self._refresh_token(token)
         return token
 
     def list_characters(self) -> dict[int, TokenData]:

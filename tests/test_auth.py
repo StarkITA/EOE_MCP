@@ -49,3 +49,33 @@ def test_token_stores_sharing_a_file_do_not_drop_characters(tmp_path):
     a.save_token(_token(1))
     b.save_token(_token(2))   # b was loaded before character 1 existed
     assert set(TokenStore(path).get_all()) == {1, 2}
+
+
+def test_concurrent_refresh_happens_once(tmp_path, monkeypatch):
+    import threading
+    import time as _time
+
+    auth = _auth(tmp_path)
+    auth.token_store.save_token(_token(1))  # expired (expires_at=0)
+    calls = []
+
+    def fake_refresh(token):
+        calls.append(token.character_id)
+        _time.sleep(0.2)
+        fresh = token.model_copy(update={"access_token": "new", "expires_at": _time.time() + 1200})
+        auth.token_store.save_token(fresh)
+        return fresh
+
+    monkeypatch.setattr(auth, "_refresh_token", fake_refresh)
+    # A second EVEAuth (like another client or process) sharing the same file
+    other = _auth(tmp_path)
+    monkeypatch.setattr(other, "_refresh_token", fake_refresh)
+    results = []
+    threads = [threading.Thread(target=lambda a=a: results.append(a.get_valid_token(1)))
+               for a in (auth, other)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert calls == [1]
+    assert all(r.access_token == "new" for r in results)
