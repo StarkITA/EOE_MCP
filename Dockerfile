@@ -21,9 +21,12 @@ COPY eve_esi ./eve_esi
 COPY cli.py mcp_server.py ./
 RUN pip install --no-cache-dir .
 
-RUN useradd --create-home --uid 1000 eve \
-    && mkdir -p /data && chown eve:eve /data
-USER eve
+COPY docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
+RUN chmod 755 /usr/local/bin/docker-entrypoint.sh && mkdir -p /data
+
+# The entrypoint starts as root only to fix /data ownership, then runs the
+# server as PUID:PGID (default 1000:1000).
+ENV PUID=1000 PGID=1000 HOME=/data
 WORKDIR /data
 VOLUME ["/data"]
 
@@ -34,4 +37,5 @@ EXPOSE 8000 8182
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s \
     CMD python -c "import os,urllib.request; urllib.request.urlopen(f'http://127.0.0.1:{os.environ.get(\"EVE_MCP_PORT\",\"8000\")}/health', timeout=4)" || exit 1
 
+ENTRYPOINT ["docker-entrypoint.sh"]
 CMD ["eve-mcp"]

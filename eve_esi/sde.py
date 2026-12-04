@@ -280,6 +280,16 @@ class SDEManager:
 
     def update(self, force: bool = False) -> dict[str, Any]:
         """Download the SDE if missing or outdated. Returns status info."""
+        try:
+            return self._update(force)
+        except PermissionError as e:
+            raise SDEError(
+                f"Cannot write the SDE cache in {self.cache_dir.resolve()}: {e}. "
+                "Make that folder writable by the user running the server "
+                "(in Docker: chown the host data folder to PUID:PGID, default 1000:1000)."
+            ) from e
+
+    def _update(self, force: bool) -> dict[str, Any]:
         meta = self._read_meta()
         release = self.latest_release()
         if not force and self.is_downloaded() and meta.get("release") == release:
@@ -319,6 +329,8 @@ class SDEManager:
                 meta = self._read_meta()
             except (requests.RequestException, SDEError) as e:
                 if not self.is_downloaded():
+                    if isinstance(e, SDEError):
+                        raise
                     raise SDEError(f"SDE not available and download failed: {e}") from e
         if self._sde is None or self._sde.release != meta.get("release"):
             self._sde = SDE.from_directory(self.cache_dir, release=meta.get("release"))

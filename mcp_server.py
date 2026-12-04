@@ -23,7 +23,7 @@ from eve_esi.endpoints import navigation, hauling, fitting_analysis, industry
 from eve_esi.endpoints import skills as skills_mod
 from eve_esi import industry_calc
 from eve_esi.facilities import FacilityProfile, FacilityStore, RigProfile
-from eve_esi.sde import SDE, SDEManager
+from eve_esi.sde import SDE, SDEError, SDEManager
 from eve_esi.remote import PendingLogins
 
 # Initialize MCP server
@@ -913,7 +913,12 @@ def sde_update(force: bool = False) -> str:
     global _sde_manager
     if _sde_manager is None:
         _sde_manager = SDEManager()
-    return json.dumps(_sde_manager.update(force=force), indent=2)
+    try:
+        return json.dumps(_sde_manager.update(force=force), indent=2)
+    except SDEError as e:
+        return json.dumps({"error": str(e)})
+    except Exception as e:  # network errors etc.
+        return json.dumps({"error": f"SDE update failed: {e}"})
 
 
 @mcp.tool()
@@ -925,7 +930,10 @@ def find_blueprint(name: str) -> str:
     Args:
         name: Item or blueprint name (exact, case-insensitive) or type ID.
     """
-    sde = _get_sde()
+    try:
+        sde = _get_sde()
+    except SDEError as e:
+        return json.dumps({"error": str(e)})
     try:
         type_id = _resolve_item(sde, name)
     except ValueError as e:
@@ -977,7 +985,10 @@ def save_industry_facility(
         structure_id: Optional player structure ID, for reference.
         notes: Free text.
     """
-    sde = _get_sde()
+    try:
+        sde = _get_sde()
+    except SDEError as e:
+        return json.dumps({"error": str(e)})
     client = _get_public_client()
     try:
         system = _resolve_system(client, solar_system)
@@ -994,7 +1005,7 @@ def save_industry_facility(
             rigs=rig_profiles, structure_id=structure_id, notes=notes,
         )
         _get_facility_store().save(profile)
-    except (ValueError, ESIError) as e:
+    except (ValueError, ESIError, OSError) as e:
         return json.dumps({"error": str(e)})
     out = profile.model_dump()
     out["security_class"] = profile.security_class
@@ -1078,7 +1089,10 @@ def calculate_industry_job(
             prices for materials and product, to compute total cost and profit.
         region_id: Region for price_source (default The Forge / Jita).
     """
-    sde = _get_sde()
+    try:
+        sde = _get_sde()
+    except SDEError as e:
+        return json.dumps({"error": str(e)})
     try:
         type_id = _resolve_item(sde, item)
         profile = None

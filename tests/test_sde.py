@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import time
 from pathlib import Path
@@ -115,3 +116,17 @@ def test_manager_raises_when_offline_and_empty(tmp_path):
     mgr = SDEManager(cache_dir=tmp_path, session=session)
     with pytest.raises(SDEError):
         mgr.get()
+
+
+def test_manager_reports_unwritable_cache(tmp_path):
+    locked = tmp_path / "locked"
+    locked.mkdir()
+    locked.chmod(0o500)
+    mgr = SDEManager(cache_dir=locked / "sde_cache", session=FakeSession("r1"))
+    try:
+        if os.access(locked, os.W_OK):
+            pytest.skip("running as root: permissions are not enforced")
+        with pytest.raises(SDEError, match="Cannot write the SDE cache"):
+            mgr.get()
+    finally:
+        locked.chmod(0o700)

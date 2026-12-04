@@ -303,7 +303,7 @@ eve_sso:
 
 Register **exactly the same** callback URL in your application at [developers.eveonline.com](https://developers.eveonline.com/).
 
-> **Linux:** the container runs as UID 1000. If your user has a different UID, run `sudo chown -R 1000:1000 data`.
+> **File ownership:** the server runs as an unprivileged user, UID/GID `1000:1000` by default. At startup the container fixes the ownership of `/data` for that user, so a `data` folder created by root works too. To make the files belong to your own host user instead, set `PUID` and `PGID` in `.env` (values from `id -u` and `id -g`).
 
 **2. Start it**
 
@@ -373,7 +373,7 @@ The `start_character_login` tool returns an EVE login link valid for 10 minutes.
 Alternatively, from a shell on the server (no browser there needed):
 
 ```bash
-docker compose exec eve-mcp eve-esi login --manual
+docker compose run --rm eve-mcp eve-esi login --manual
 ```
 
 It prints the login URL. Open it on any device, log in, then copy the address the browser lands on (the callback page) and paste it back into the terminal.
@@ -435,7 +435,7 @@ To run the container locally as a stdio server instead:
 }
 ```
 
-Use `-i` without `-t`, since a TTY corrupts the MCP stream. Log characters in first with `docker run -it --rm -p 8182:8182 -v "$PWD/data:/data" eoe-mcp eve-esi login` (keep `callback_url: http://localhost:8182/callback`), or with `--manual`.
+Use `-i` without `-t`, since a TTY corrupts the MCP stream. (`docker exec` runs as root and would leave root-owned files in `data`: use `docker compose run` or `docker exec --user 1000:1000` for one-off commands.) Log characters in first with `docker run -it --rm -p 8182:8182 -v "$PWD/data:/data" eoe-mcp eve-esi login` (keep `callback_url: http://localhost:8182/callback`), or with `--manual`.
 
 ### Updating
 
@@ -892,6 +892,7 @@ job cost = EIV × (cost index × hull_cost × rig_cost)
 
 | Problem | What to do |
 |---|---|
+| `Cannot write the SDE cache` / `Permission denied` | The data folder isn't writable by the server's user. In Docker, restart the container (it fixes `/data` ownership at startup) or run `sudo chown -R 1000:1000 data` on the host |
 | `SDE not available and download failed` | The first download needs network access to the SDE server. Check your connection or proxy, then call `sde_update` |
 | `Item '...' not found. Similar: [...]` | Names must match exactly (case-insensitive). Use one of the suggested names or the type ID |
 | A rig is missing from `rigs_applied` | Check the rig name is exact (look for a warning when saving), or set `categories` / `groups` on it in `facilities.json` |
