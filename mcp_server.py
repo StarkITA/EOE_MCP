@@ -22,7 +22,9 @@ from eve_esi.endpoints import characters, skills, assets, wallet, fittings, mark
 from eve_esi.endpoints import navigation, hauling, fitting_analysis, industry, structures
 from eve_esi.endpoints import skills as skills_mod
 from eve_esi import industry_calc
-from eve_esi.facilities import STRUCTURE_TYPES, FacilityProfile, FacilityStore, RigProfile, rig_activity
+from eve_esi.facilities import (
+    STRUCTURE_TYPES, TAX_KINDS, FacilityProfile, FacilityStore, RigProfile, rig_activity,
+)
 from eve_esi.sde import SDE, SDEError, SDEManager
 from eve_esi.remote import PendingLogins
 
@@ -969,6 +971,9 @@ def save_industry_facility(
     rigs: list[str] | None = None,
     structure_id: int | None = None,
     notes: str | None = None,
+    capital_tax_rate: float | None = None,
+    supercapital_tax_rate: float | None = None,
+    reaction_tax_rate: float | None = None,
 ) -> str:
     """Save (or replace) an industry facility profile used by calculate_industry_job.
 
@@ -988,6 +993,10 @@ def save_industry_facility(
         structure_id: Player structure ID (see list_structures) or NPC station ID.
             System and structure type are filled in from ESI.
         notes: Free text.
+        capital_tax_rate: Tax in percent for capital ships (carriers, dreads, FAX,
+            freighters, Rorqual), if the owner sets it apart. Default: tax_rate.
+        supercapital_tax_rate: Tax in percent for supercarriers and titans. Default: tax_rate.
+        reaction_tax_rate: Tax in percent for reactions. Default: tax_rate.
     """
     try:
         sde = _get_sde()
@@ -1025,6 +1034,10 @@ def save_industry_facility(
             name=name, structure_type=structure_type.strip().lower(),
             solar_system_id=system["id"], solar_system_name=system["name"],
             security_status=system["security_status"], tax_rate=tax_rate,
+            tax_rates={k: v for k, v in (("manufacturing", tax_rate),
+                                         ("capital_manufacturing", capital_tax_rate),
+                                         ("supercapital_manufacturing", supercapital_tax_rate),
+                                         ("reaction", reaction_tax_rate)) if v is not None},
             rigs=rig_profiles, structure_id=structure_id, notes=notes,
         )
         _get_facility_store().save(profile)
@@ -1158,6 +1171,7 @@ def _facility_view(profile: FacilityProfile, sde: SDE | None) -> dict[str, Any]:
     """Profile as stored, plus the effective rig bonuses in its security class."""
     d = profile.model_dump()
     d["security_class"] = profile.security_class
+    d["tax_rates_effective"] = {k: profile.tax_for(k) for k in TAX_KINDS}
     d["hull_bonuses"] = industry_calc._hull_bonuses(sde, profile.structure_type)
     d["rigs_effective"] = [industry_calc.describe_rig(sde, r, profile.security_class)
                            for r in profile.rigs]

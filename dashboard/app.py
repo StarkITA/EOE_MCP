@@ -25,6 +25,7 @@ from starlette.staticfiles import StaticFiles
 
 from eve_esi.auth import EVEAuth
 from eve_esi.config import AppConfig
+from eve_esi.facilities import rig_activity
 
 from dashboard import charts, queries
 from dashboard.categories import CATEGORIES, color_for, nice_ref_type
@@ -391,6 +392,291 @@ def create_app(
             nxt = "/personaggi"
         return RedirectResponse(nxt, status_code=303)
 
+    # ── industry ────────────────────────────────────────────────
+
+    from dashboard import industry as ind
+
+    def _sde_or_error():
+        try:
+            return ind.get_sde(), None
+        except Exception as e:  # noqa: BLE001 - SDEError, network errors
+            return None, str(e)
+
+    def _facilities() -> dict:
+        return {f.name.lower(): f for f in ind.facility_store().list()}
+
+    def _redirect(url: str) -> Response:
+        return RedirectResponse(url, status_code=303)
+
+    async def _form(request: Request) -> dict:
+        form = await request.form()
+        return {k: str(v).strip() for k, v in form.multi_items()}
+
+    @page
+    async def industry_home(request: Request) -> Response:
+        return _redirect("/industria/progetti")
+
+    @page
+    async def projects_page(request: Request) -> Response:
+        if request.method == "POST":
+            f = await _form(request)
+            if not f.get("name"):
+                return _redirect("/industria/progetti")
+            pid = await anyio.to_thread.run_sync(lambda: ind.create_project(
+                db, f["name"], f.get("manufacturing_facility"), f.get("reaction_facility"),
+                f.get("build_components") == "1", f.get("build_reactions") == "1",
+                f.get("notes", "")))
+            return _redirect(f"/industria/progetti/{pid}")
+
+        def build() -> dict:
+            return {"projects": ind.list_projects(db), "facilities": list(_facilities().values())}
+        data = await anyio.to_thread.run_sync(build)
+        return render(request, "industry_projects.html", section="progetti", **data)
+
+    @page
+    async def project_page(request: Request) -> Response:
+        pid = request.path_params["pid"]
+        error = request.query_params.get("err")
+        if request.method == "POST":
+            f = await _form(request)
+            await anyio.to_thread.run_sync(lambda: ind.update_project(
+                db, pid, name=f.get("name") or "Progetto",
+                manufacturing_facility=f.get("manufacturing_facility") or None,
+                reaction_facility=f.get("reaction_facility") or None,
+                build_components=int(f.get("build_components") == "1"),
+                build_reactions=int(f.get("build_reactions") == "1"),
+                notes=f.get("notes", "")))
+            return _redirect(f"/industria/progetti/{pid}")
+
+        def build() -> dict:
+            project = ind.get_project(db, pid)
+            if project is None:
+                return {}
+            facilities = _facilities()
+            sde, sde_error = _sde_or_error()
+            plan = None
+            if sde is not None:
+                for it in project["items"]:
+                    it["name"] = sde.type_name(it["type_id"])
+                try:
+                    plan = ind.build_plan(db, sde, project, facilities, ind.owned_blueprints(db))
+                except ValueError as e:
+                    sde_error = str(e)
+            return {"project": project, "facilities": list(facilities.values()), "plan": plan,
+                    "sde_error": sde_error, "sde": sde}
+        data = await anyio.to_thread.run_sync(build)
+        if not data:
+            return _redirect("/industria/progetti")
+        return render(request, "industry_project.html", section="progetti", error=error,
+                      tax_labels_it=ind.TAX_LABELS, **data)
+
+    @page
+    async def project_add_item(request: Request) -> Response:
+        pid = request.path_params["pid"]
+        f = await _form(request)
+        name = f.get("item", "")
+        try:
+            qty = max(1, int(f.get("quantity") or 1))
+        except ValueError:
+            qty = 1
+
+        def add() -> Optional[str]:
+            sde, err = _sde_or_error()
+            if sde is None:
+                return err
+            tid = int(name) if name.isdigit() else sde.find_type_id(name)
+            if tid is None:
+                similar = ", ".join(t["name"] for t in sde.search_types(name, limit=8))
+                return f"'{name}' non trovato." + (f" Simili: {similar}" if similar else "")
+            bp = sde.get_blueprint(tid)
+            if bp is None or bp["activity"] is None:
+                return f"{sde.type_name(tid)} non si costruisce con un blueprint."
+            ind.add_item(db, pid, bp["product_type_id"], qty)
+            return None
+        err = await anyio.to_thread.run_sync(add)
+        suffix = "?" + urlencode({"err": err}) if err else ""
+        return _redirect(f"/industria/progetti/{pid}{suffix}")
+
+    @page
+    async def project_remove_item(request: Request) -> Response:
+        pid, iid = request.path_params["pid"], request.path_params["iid"]
+        await anyio.to_thread.run_sync(lambda: ind.remove_item(db, pid, iid))
+        return _redirect(f"/industria/progetti/{pid}")
+
+    @page
+    async def project_delete(request: Request) -> Response:
+        pid = request.path_params["pid"]
+        await anyio.to_thread.run_sync(lambda: ind.delete_project(db, pid))
+        return _redirect("/industria/progetti")
+
+    @page
+    async def facilities_page(request: Request) -> Response:
+        def build() -> dict:
+            sde, sde_error = _sde_or_error()
+            return {"facilities": [ind.facility_view(sde, f) for f in _facilities().values()],
+                    "sde_error": sde_error}
+        data = await anyio.to_thread.run_sync(build)
+        return render(request, "industry_facilities.html", section="strutture",
+                      saved=request.query_params.get("saved"), **data)
+
+    @page
+    async def facilities_search(request: Request) -> Response:
+        system = (request.query_params.get("system") or "").strip()[:60]
+        result, error = None, None
+        if system:
+            def search() -> dict:
+                config = load_config()
+                return ind.find_structures(config, list(linked_characters()), system)
+            try:
+                result = await anyio.to_thread.run_sync(search)
+            except Exception as e:  # noqa: BLE001 - shown to the user
+                error = str(e)
+        saved = {f.structure_id: f.name for f in _facilities().values() if f.structure_id}
+        return render(request, "industry_search.html", section="strutture", system=system,
+                      result=result, error=error, saved=saved)
+
+    @page
+    async def facility_edit(request: Request) -> Response:
+        qp = request.query_params
+
+        def build() -> dict:
+            sde, sde_error = _sde_or_error()
+            existing = ind.facility_store().get(qp["name"]) if qp.get("name") else None
+            if existing:
+                form = {
+                    "name": existing.name, "original_name": existing.name,
+                    "structure_type": existing.structure_type,
+                    "solar_system_id": existing.solar_system_id,
+                    "solar_system_name": existing.solar_system_name or "",
+                    "structure_id": existing.structure_id or "",
+                    "notes": existing.notes or "",
+                    "taxes": {k: existing.tax_rates.get(k, existing.tax_rate if k == "manufacturing" else "")
+                              for k in ind.TAX_KINDS},
+                    "rigs": [r.name for r in existing.rigs],
+                }
+            else:
+                tid = _int(qp.get("type_id"))
+                form = {
+                    "name": qp.get("sname", ""), "original_name": "",
+                    "structure_type": ind.structure_type_for(tid) or
+                                      ("npc_station" if qp.get("npc") else "raitaru"),
+                    "solar_system_id": qp.get("system_id", ""),
+                    "solar_system_name": qp.get("system_name", ""),
+                    "structure_id": qp.get("structure_id", ""), "notes": "",
+                    "taxes": {k: "" for k in ind.TAX_KINDS}, "rigs": [],
+                }
+            form["rigs"] = (form["rigs"] + [""] * ind.RIG_SLOTS)[:max(ind.RIG_SLOTS, len(form["rigs"]))]
+            return {"form": form, "rig_options": ind.rig_options(sde) if sde else {},
+                    "sde_error": sde_error}
+        data = await anyio.to_thread.run_sync(build)
+        return render(request, "industry_facility_form.html", section="strutture",
+                      structure_types=list(ind.STRUCTURE_TYPES), tax_labels=ind.TAX_LABELS,
+                      tax_by_structure=ind.TAX_KINDS_BY_STRUCTURE,
+                      rig_size=ind.RIG_SIZE_BY_STRUCTURE, error=qp.get("err"), **data)
+
+    @page
+    async def facility_save(request: Request) -> Response:
+        f = await _form(request)
+
+        def save() -> Optional[str]:
+            from eve_esi.facilities import FacilityProfile, RigProfile
+            name = f.get("name", "")
+            if not name:
+                return "Serve un nome per la struttura."
+            stype = f.get("structure_type", "npc_station")
+            if stype not in ind.STRUCTURE_TYPES:
+                return f"Tipo di struttura sconosciuto: {stype}"
+            try:
+                system_id = int(f.get("solar_system_id") or 0)
+            except ValueError:
+                return "Sistema solare non valido."
+            store = ind.facility_store()
+            old = store.get(f.get("original_name") or name)
+            if old and old.solar_system_id == system_id:
+                sysinfo = {"id": system_id, "name": old.solar_system_name,
+                           "security_status": old.security_status}
+            else:
+                try:
+                    sysinfo = ind.system_info(load_config(), system_id)
+                except Exception as e:  # noqa: BLE001
+                    return f"Non riesco a leggere il sistema {system_id} da ESI: {e}"
+            taxes: dict[str, float] = {}
+            for k in ind.TAX_KINDS:
+                raw = f.get(f"tax_{k}", "").replace(",", ".")
+                if raw:
+                    try:
+                        taxes[k] = float(raw)
+                    except ValueError:
+                        return f"Tassa non valida: {raw}"
+            sde, sde_error = _sde_or_error()
+            rigs = []
+            for i in range(ind.RIG_SLOTS + 3):
+                rname = f.get(f"rig_{i}", "")
+                if not rname:
+                    continue
+                tid = sde.find_type_id(rname) if sde else None
+                if sde and tid is None:
+                    return f"Rig '{rname}' non trovato nell'SDE."
+                full = sde.type_name(tid) if sde and tid else rname
+                rigs.append(RigProfile(name=full, type_id=tid, activity=rig_activity(full)))
+            structure_id = _int(f.get("structure_id"))
+            profile = FacilityProfile(
+                name=name, structure_type=stype, solar_system_id=system_id,
+                solar_system_name=sysinfo.get("name"),
+                security_status=sysinfo.get("security_status", 0.0),
+                tax_rate=taxes.get("manufacturing", old.tax_rate if old else 0.0),
+                tax_rates=taxes, rigs=rigs, structure_id=structure_id,
+                notes=f.get("notes") or None)
+            store.save(profile)
+            if old and old.name.lower() != name.lower():
+                store.delete(old.name)
+            return None
+
+        err = await anyio.to_thread.run_sync(save)
+        if err:
+            back = {k: v for k, v in f.items() if k in ("original_name",)}
+            q = urlencode({"name": back.get("original_name") or f.get("name", ""), "err": err}) \
+                if back.get("original_name") else urlencode({
+                    "sname": f.get("name", ""), "system_id": f.get("solar_system_id", ""),
+                    "structure_id": f.get("structure_id", ""), "err": err})
+            return _redirect(f"/industria/strutture/modifica?{q}")
+        return _redirect("/industria/strutture?" + urlencode({"saved": f.get("name", "")}))
+
+    @page
+    async def facility_delete(request: Request) -> Response:
+        f = await _form(request)
+        await anyio.to_thread.run_sync(lambda: ind.facility_store().delete(f.get("name", "")))
+        return _redirect("/industria/strutture")
+
+    @page
+    async def blueprints_page(request: Request) -> Response:
+        qp = request.query_params
+        char = _int(qp.get("char"))
+        q = (qp.get("q") or "").strip().lower()[:80]
+        kind = qp.get("kind", "")
+
+        def build() -> dict:
+            sde, sde_error = _sde_or_error()
+            owned = ind.owned_blueprints(db)
+            rows = []
+            for type_id, items in owned.items():
+                name = sde.type_name(type_id) if sde else db.scalar(
+                    "SELECT name FROM names WHERE id = ?", (type_id,), f"#{type_id}")
+                if q and q not in name.lower():
+                    continue
+                for b in items:
+                    if char and b.character_id != char:
+                        continue
+                    if kind == "bpo" and not b.is_original or kind == "bpc" and b.is_original:
+                        continue
+                    rows.append({"name": name, "b": b})
+            rows.sort(key=lambda r: (r["name"], not r["b"].is_original, -r["b"].me))
+            return {"rows": rows[:1000], "total": len(rows), "chars": queries.characters(db),
+                    "sde_error": sde_error}
+        data = await anyio.to_thread.run_sync(build)
+        return render(request, "industry_blueprints.html", section="blueprint", char=char,
+                      q=q, kind=kind, **data)
+
     @contextlib.asynccontextmanager
     async def lifespan(app: Starlette):
         if settings.sync_enabled:
@@ -412,6 +698,19 @@ def create_app(
         Route("/personaggi/aggiungi", add_character, methods=["POST"]),
         Route("/personaggi/{cid:int}/rimuovi", remove_character, methods=["POST"]),
         Route("/sync", sync_now, methods=["POST"]),
+        Route("/industria", industry_home),
+        Route("/industria/progetti", projects_page, methods=["GET", "POST"]),
+        Route("/industria/progetti/{pid:int}", project_page, methods=["GET", "POST"]),
+        Route("/industria/progetti/{pid:int}/oggetti", project_add_item, methods=["POST"]),
+        Route("/industria/progetti/{pid:int}/oggetti/{iid:int}/rimuovi", project_remove_item,
+              methods=["POST"]),
+        Route("/industria/progetti/{pid:int}/elimina", project_delete, methods=["POST"]),
+        Route("/industria/strutture", facilities_page),
+        Route("/industria/strutture/cerca", facilities_search),
+        Route("/industria/strutture/modifica", facility_edit),
+        Route("/industria/strutture/salva", facility_save, methods=["POST"]),
+        Route("/industria/strutture/elimina", facility_delete, methods=["POST"]),
+        Route("/industria/blueprint", blueprints_page),
         Mount("/static", StaticFiles(directory=HERE / "static"), name="static"),
     ]
     app = Starlette(routes=routes, lifespan=lifespan)

@@ -26,7 +26,7 @@ SCOPES = [
     "esi-contracts.read_character_contracts.v1",
     "esi-wallet.read_character_wallet.v1", "esi-assets.read_assets.v1",
     "esi-markets.read_character_orders.v1", "esi-industry.read_character_mining.v1",
-    "esi-universe.read_structures.v1",
+    "esi-universe.read_structures.v1", "esi-characters.read_blueprints.v1",
 ]
 
 
@@ -90,6 +90,10 @@ class FakeClient(ESIClient):
         if path.endswith("/contracts/555/items/"):
             return [{"record_id": 1, "type_id": 34, "quantity": 2_000_000, "is_included": True},
                     {"record_id": 2, "type_id": 1230, "quantity": 10, "is_included": False}], exp
+        if path == "/industry/systems/":
+            return [{"solar_system_id": 30004345, "cost_indices": [
+                {"activity": "manufacturing", "cost_index": 0.05},
+                {"activity": "reaction", "cost_index": 0.02}]}], exp
         if path.startswith("/universe/structures/"):
             raise ESIError(403, "Forbidden")
         if path.startswith("/characters/") and path.count("/") == 3:
@@ -113,6 +117,12 @@ class FakeClient(ESIClient):
                          "title": "Trit sale", "issuer_id": MAIN, "acceptor_id": 2112000001,
                          "assignee_id": 0, "date_issued": ts(6), "date_completed": ts(4),
                          "price": 75_000_000.0, "for_corporation": False}], {}
+            return [], {}
+        if path.endswith("/blueprints/"):
+            if cid == MAIN:
+                return [{"item_id": 900, "type_id": 691, "location_id": 500,
+                         "location_flag": "Hangar", "quantity": -1,
+                         "material_efficiency": 10, "time_efficiency": 20, "runs": -1}], {}
             return [], {}
         if path.endswith("/mining/"):
             if cid == ALT:

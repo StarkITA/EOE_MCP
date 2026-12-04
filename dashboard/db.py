@@ -133,6 +133,44 @@ CREATE TABLE IF NOT EXISTS contract_items (
 
 CREATE INDEX IF NOT EXISTS journal_context ON journal(context_id_type, context_id);
 
+CREATE TABLE IF NOT EXISTS blueprints (
+    item_id          INTEGER PRIMARY KEY,
+    character_id     INTEGER NOT NULL,
+    type_id          INTEGER NOT NULL,
+    location_id      INTEGER,
+    location_flag    TEXT,
+    quantity         INTEGER NOT NULL,        -- -1 BPO, -2 BPC, >0 stack of BPOs
+    me               INTEGER,
+    te               INTEGER,
+    runs             INTEGER                  -- -1 for BPOs
+);
+CREATE INDEX IF NOT EXISTS blueprints_type ON blueprints(type_id);
+
+CREATE TABLE IF NOT EXISTS cost_indices (
+    solar_system_id  INTEGER NOT NULL,
+    activity         TEXT NOT NULL,
+    cost_index       REAL NOT NULL,
+    PRIMARY KEY (solar_system_id, activity)
+);
+
+CREATE TABLE IF NOT EXISTS projects (
+    id               INTEGER PRIMARY KEY AUTOINCREMENT,
+    name             TEXT NOT NULL,
+    manufacturing_facility TEXT,              -- facility profile name (facilities.json)
+    reaction_facility TEXT,
+    build_components INTEGER NOT NULL DEFAULT 1,
+    build_reactions  INTEGER NOT NULL DEFAULT 0,
+    notes            TEXT,
+    created_at       TEXT
+);
+
+CREATE TABLE IF NOT EXISTS project_items (
+    id               INTEGER PRIMARY KEY AUTOINCREMENT,
+    project_id       INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    type_id          INTEGER NOT NULL,
+    quantity         INTEGER NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS snapshots (
     character_id     INTEGER NOT NULL,
     date             TEXT NOT NULL,           -- YYYY-MM-DD, last value of the day

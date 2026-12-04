@@ -10,8 +10,8 @@
 <header class="topbar">
   <div class="brand"><span class="dot"></span>Capsuleer Ledger</div>
   <nav class="nav">
-    {% for href, label in [("/", "Panoramica"), ("/finanze", "Finanze"), ("/mercato", "Mercato"), ("/contratti", "Contratti"), ("/asset", "Asset"), ("/personaggi", "Personaggi")] %}
-    <a href="{{ href }}" class="{{ 'on' if path == href else '' }}">{{ label }}</a>
+    {% for href, label in [("/", "Panoramica"), ("/finanze", "Finanze"), ("/mercato", "Mercato"), ("/contratti", "Contratti"), ("/industria", "Industria"), ("/asset", "Asset"), ("/personaggi", "Personaggi")] %}
+    <a href="{{ href }}" class="{{ 'on' if path == href or (href != '/' and path.startswith(href ~ '/')) else '' }}">{{ label }}</a>
     {% endfor %}
   </nav>
   {% if user %}

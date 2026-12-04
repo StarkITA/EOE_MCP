@@ -33,6 +33,7 @@ SCOPE_ORDERS = "esi-markets.read_character_orders.v1"
 SCOPE_MINING = "esi-industry.read_character_mining.v1"
 SCOPE_STRUCTURES = "esi-universe.read_structures.v1"
 SCOPE_CONTRACTS = "esi-contracts.read_character_contracts.v1"
+SCOPE_BLUEPRINTS = "esi-characters.read_blueprints.v1"
 ITEMS_PER_PASS = 50  # contract item lookups per character per pass
 
 
@@ -52,9 +53,11 @@ DATASETS: list[Dataset] = [
     Dataset("assets", "Asset", SCOPE_ASSETS, 60 * 60),
     Dataset("mining", "Mining ledger", SCOPE_MINING, 60 * 60),
     Dataset("contracts", "Contratti", SCOPE_CONTRACTS, 30 * 60),
+    Dataset("blueprints", "Blueprint", SCOPE_BLUEPRINTS, 60 * 60),
 ]
 DATASET_BY_NAME = {d.name: d for d in DATASETS}
 PRICES_INTERVAL = 6 * 3600
+COST_INDEX_INTERVAL = 3600
 ERROR_RETRY = 10 * 60
 SCOPE_RETRY = 6 * 3600
 
@@ -150,6 +153,9 @@ class Syncer:
             public = self.client_factory(config, None)
             if self._due(GLOBAL, "prices"):
                 self._run(GLOBAL, "prices", lambda: self._sync_prices(public))
+            if self._due(GLOBAL, "cost_indices"):
+                self._run(GLOBAL, "cost_indices", lambda: self._sync_cost_indices(public),
+                          min_interval=COST_INDEX_INTERVAL)
             for char_id, token in tokens.items():
                 client = self.client_factory(config, char_id)
                 touched_assets = False
@@ -248,6 +254,28 @@ class Syncer:
                 "VALUES (?, ?, ?)",
                 [(p["type_id"], p.get("average_price"), p.get("adjusted_price"))
                  for p in res.data or []],
+            )
+        return res.expires
+
+    def _sync_cost_indices(self, client: ESIClient) -> Optional[datetime]:
+        res = history.industry_systems(client)
+        rows = [(s["solar_system_id"], ci["activity"], float(ci["cost_index"]))
+                for s in res.data or [] for ci in s.get("cost_indices", [])]
+        with self.db.connect() as conn:
+            conn.execute("DELETE FROM cost_indices")
+            conn.executemany("INSERT OR REPLACE INTO cost_indices VALUES (?, ?, ?)", rows)
+        return res.expires
+
+    def _sync_blueprints(self, client: ESIClient, char_id: int) -> Optional[datetime]:
+        res = history.blueprints(client)
+        with self.db.connect() as conn:
+            conn.execute("DELETE FROM blueprints WHERE character_id = ?", (char_id,))
+            conn.executemany(
+                """INSERT OR REPLACE INTO blueprints(item_id, character_id, type_id, location_id,
+                   location_flag, quantity, me, te, runs) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                [(b["item_id"], char_id, b["type_id"], b.get("location_id"),
+                  b.get("location_flag"), b.get("quantity", -1), b.get("material_efficiency"),
+                  b.get("time_efficiency"), b.get("runs")) for b in res.data or []],
             )
         return res.expires
 
@@ -417,6 +445,9 @@ class Syncer:
                  UNION SELECT corporation_id FROM characters
                  UNION SELECT alliance_id FROM characters
                  UNION SELECT type_id FROM contract_items
+                 UNION SELECT type_id FROM blueprints
+                 UNION SELECT location_id FROM blueprints
+                   WHERE location_id NOT IN (SELECT item_id FROM assets)
                  UNION SELECT issuer_id FROM contracts UNION SELECT acceptor_id FROM contracts
                  UNION SELECT assignee_id FROM contracts
                  UNION SELECT start_location_id FROM contracts

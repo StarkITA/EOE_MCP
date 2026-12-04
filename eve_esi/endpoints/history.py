@@ -115,3 +115,17 @@ def contract_items(client: ESIClient, contract_id: int) -> Fetched:
     Scope: esi-contracts.read_character_contracts.v1
     """
     return _get(client, f"/characters/{client.character_id}/contracts/{contract_id}/items/")
+
+
+def blueprints(client: ESIClient) -> Fetched:
+    """Blueprints owned by the character, all pages.
+
+    quantity -1 = original (BPO), -2 = copy (BPC), >0 = stack of originals;
+    runs -1 for originals. Scope: esi-characters.read_blueprints.v1
+    """
+    return _get_all(client, f"/characters/{client.character_id}/blueprints/")
+
+
+def industry_systems(client: ESIClient) -> Fetched:
+    """Industry cost indices of every solar system (public)."""
+    return _get(client, "/industry/systems/", authenticated=False)

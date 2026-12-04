@@ -109,3 +109,28 @@ def test_invalid_inputs(sde):
 def test_skills_from_esi():
     s = Skills.from_esi({"skills": [{"skill_id": 3380, "active_skill_level": 4}]})
     assert (s.industry, s.advanced_industry, s.reactions) == (4, 0, 0)
+
+
+def test_tax_kinds_and_per_kind_rates(sde):
+    from eve_esi.facilities import tax_kind
+    assert tax_kind("manufacturing", "Frigate") == "manufacturing"
+    assert tax_kind("manufacturing", "Dreadnought") == "capital_manufacturing"
+    assert tax_kind("manufacturing", "Freighter") == "capital_manufacturing"
+    assert tax_kind("manufacturing", "Titan") == "supercapital_manufacturing"
+    assert tax_kind("reaction", None) == "reaction"
+
+    fac = FacilityProfile(name="x", structure_type="sotiyo", solar_system_id=30004345,
+                          security_status=-0.3, tax_rate=1.0,
+                          tax_rates={"manufacturing": 2.0, "supercapital_manufacturing": 5.0})
+    assert fac.tax_for("manufacturing") == 2.0
+    assert fac.tax_for("capital_manufacturing") == 1.0  # falls back to tax_rate
+    assert fac.tax_for("reaction") == 1.0
+    r = calculate_job(sde, 587, facility=fac, cost_index=0.0,
+                      adjusted_prices={34: 4.0, 35: 10.0, 36: 50.0})
+    assert r["job_cost"]["facility_tax_kind"] == "manufacturing"
+    assert r["job_cost"]["facility_tax_rate_pct"] == 2.0
+
+
+def test_old_profiles_without_tax_rates_still_load():
+    fac = FacilityProfile(name="x", solar_system_id=30000142, tax_rate=0.5)
+    assert fac.tax_rates == {} and fac.tax_for("capital_manufacturing") == 0.5

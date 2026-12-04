@@ -477,14 +477,38 @@ days; tabs per activity), Finanze (12-month income vs expenses, per-category
 table, paginated wallet journal with filters), Mercato (sales, buys, fees, top
 items, open orders, recent transactions), Contratti (ISK per contract: type,
 counterparty, items given/asked, linked journal entries), Asset (value by character and by
-location, top items, search), Personaggi (linked characters, sync status,
-missing scopes, add/unlink, sync now).
+location, top items, search), Industria (see below), Personaggi (linked
+characters, sync status, missing scopes, add/unlink, sync now).
+
+**Industria.** Three tabs:
+- *Progetti*: named build projects. Each picks a manufacturing and a reaction
+  facility from `facilities.json` and lists the products to build. The plan
+  expands the tree (components and, optionally, reactions), aggregates
+  quantities, and shows per job the runs, ME/TE used, facility tax kind, job
+  cost and time, then the raw materials to buy. Every blueprint needed is
+  checked against the blueprints your characters own: BPO owned, BPC only
+  (with total runs) or **BPO missing**; T2/T3 items are flagged as needing BPCs
+  or invention. The best owned BPO (else BPC) sets ME/TE; skills are assumed
+  at level 5.
+- *Strutture*: the profiles in `facilities.json` (the same file the MCP uses).
+  "Cerca nel sistema" lists the structures in a solar system that any linked
+  character can see (structure search, industry jobs, corporation structures)
+  plus NPC stations; pick one, choose its rigs and set its taxes. Taxes are per
+  kind: manufacturing, capital manufacturing, supercapital manufacturing and
+  reactions, shown only where the structure type can run them; a blank kind
+  falls back to the manufacturing tax.
+- *Blueprint posseduti*: every BPO/BPC of every character, with ME/TE, runs and
+  location (containers resolved to their station or structure).
+
+Needs the scope `esi-characters.read_blueprints.v1` (in the default scopes).
+System cost indices are refreshed hourly from ESI. The SDE is downloaded on
+first use into `sde_cache/`, like the MCP.
 
 **History.** ESI only returns the last ~30 days of wallet journal and mining
 ledger, so a background job stores everything in SQLite (`data/dashboard.db`)
 and the history grows from the first run. Each dataset has a minimum interval
 (balance 15 min, journal, transactions and contracts 30 min, orders 20 min,
-assets and mining 1 h, prices 6 h; contract items once per contract) and is never fetched again before ESI's `Expires`
+assets, mining and blueprints 1 h, cost indices 1 h, prices 6 h; contract items once per contract) and is never fetched again before ESI's `Expires`
 time. Wallet and asset value are snapshotted daily for the wealth chart.
 
 **How income is counted.** Income = positive journal entries plus the mining
