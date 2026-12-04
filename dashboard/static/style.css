@@ -186,3 +186,4 @@ form.inline { display: flex; gap: 8px; margin-top: 12px; }
 .status-pill.warn { color: var(--warn); border-color: #6a5212; }
 .status-pill.missing { color: var(--err); border-color: #5a2a2a; background: rgba(235, 98, 99, .08); }
 input:disabled { opacity: .5; }
+.hero.neg { color: var(--neg); }

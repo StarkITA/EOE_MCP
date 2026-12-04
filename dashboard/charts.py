@@ -83,16 +83,31 @@ def _nice_max(v: float) -> float:
     return 10 * exp
 
 
-def _y_axis(height: int, top: int, bottom: int, left: int, width: int, vmax: float) -> list[str]:
+def _scale(vmin_raw: float, vmax_raw: float) -> tuple[float, float, list[float]]:
+    """Axis range and ticks. Positive-only data keeps 0..nice max in 4 steps;
+    data below zero gets a range that spans it, with 0 on a tick."""
+    if vmin_raw >= 0:
+        vmax = _nice_max(vmax_raw)
+        return 0.0, vmax, [vmax * i / 4 for i in range(5)]
+    step = _nice_max((max(vmax_raw, 0) - vmin_raw) / 4)
+    vmax = math.ceil(max(vmax_raw, 0) / step) * step
+    vmin = math.floor(vmin_raw / step) * step
+    n = int(round((vmax - vmin) / step))
+    return vmin, vmax, [vmin + step * i for i in range(n + 1)]
+
+
+def _y_axis(height: int, top: int, bottom: int, left: int, width: int, vmax: float,
+            vmin: float = 0.0, ticks: Optional[list[float]] = None) -> list[str]:
     out = []
-    for i in range(5):
-        v = vmax * i / 4
-        y = height - bottom - (height - top - bottom) * i / 4
-        dash = ' stroke-dasharray="2 4"' if i else ""
+    ph = height - top - bottom
+    ticks = ticks if ticks is not None else [vmax * i / 4 for i in range(5)]
+    for v in ticks:
+        y = height - bottom - ph * (v - vmin) / ((vmax - vmin) or 1)
+        dash = "" if abs(v) < 1e-9 else ' stroke-dasharray="2 4"'
         out.append(f'<line x1="{left}" x2="{width}" y1="{y:.1f}" y2="{y:.1f}" stroke="{GRID}" '
                    f'stroke-width="1"{dash}/>')
         out.append(f'<text x="{left - 8}" y="{y + 4:.1f}" class="axis" text-anchor="end">'
-                   f'{isk(v, 1) if v else "0"}</text>')
+                   f'{isk(v, 1) if abs(v) > 1e-9 else "0"}</text>')
     return out
 
 
@@ -107,23 +122,40 @@ def _rounded_bar(x: float, y: float, w: float, h: float, color: str, tip: str) -
     return f'<path d="{d}" fill="{color}"{_tip(tip)}/>'
 
 
+def _rounded_bar_down(x: float, y: float, w: float, h: float, color: str, tip: str) -> str:
+    """Negative bar hanging from the zero line, rounded data-end at the bottom."""
+    rad = min(4.0, w / 2, h)
+    if h <= 0:
+        return ""
+    yb = y + h
+    d = (f"M{x:.2f},{y:.2f} L{x:.2f},{yb - rad:.2f} Q{x:.2f},{yb:.2f} {x + rad:.2f},{yb:.2f} "
+         f"L{x + w - rad:.2f},{yb:.2f} Q{x + w:.2f},{yb:.2f} {x + w:.2f},{yb - rad:.2f} "
+         f"L{x + w:.2f},{y:.2f} Z")
+    return f'<path d="{d}" fill="{color}"{_tip(tip)}/>'
+
+
+NEGATIVE = "#d0574b"  # same as --neg in style.css
+
+
 def bars(points: Sequence[dict], color: str = "#338ced", height: int = 220,
          width: int = 900, label_key: str = "label", value_key: str = "value",
-         tip_fn=None, label_every: int = 1) -> str:
-    """Single-series vertical bars."""
+         tip_fn=None, label_every: int = 1, neg_color: str = NEGATIVE) -> str:
+    """Single-series vertical bars; values below zero hang under the zero line."""
     left, bottom, top = 64, 26, 10
     n = max(len(points), 1)
-    vmax = _nice_max(max((p[value_key] for p in points), default=0))
+    values = [p[value_key] for p in points]
+    vmin, vmax, ticks = _scale(min(values, default=0), max(values, default=0))
     plot_w = width - left
     slot = plot_w / n
     bw = max(2.0, min(28.0, slot - 4))
     out = [f'<svg class="chart" viewBox="0 0 {width} {height}" preserveAspectRatio="none" '
            f'role="img">']
-    out += _y_axis(height, top, bottom, left, width, vmax)
+    out += _y_axis(height, top, bottom, left, width, vmax, vmin, ticks)
     ph = height - top - bottom
+    y0 = height - bottom - ph * (0 - vmin) / ((vmax - vmin) or 1)
     for i, p in enumerate(points):
         v = p[value_key]
-        h = ph * v / vmax if vmax else 0
+        h = ph * abs(v) / ((vmax - vmin) or 1)
         x = left + i * slot + (slot - bw) / 2
         if tip_fn:
             tip = tip_fn(p)
@@ -132,7 +164,10 @@ def bars(points: Sequence[dict], color: str = "#338ced", height: int = 220,
         # Full-height transparent hit area, bigger than the mark.
         out.append(f'<rect x="{left + i * slot:.2f}" y="{top}" width="{slot:.2f}" '
                    f'height="{ph}" fill="transparent"{_tip(tip)}/>')
-        out.append(_rounded_bar(x, height - bottom - h, bw, h, color, tip))
+        if v >= 0:
+            out.append(_rounded_bar(x, y0 - h, bw, h, color, tip))
+        else:
+            out.append(_rounded_bar_down(x, y0, bw, h, neg_color, tip))
         if i % label_every == 0:
             out.append(f'<text x="{x + bw / 2:.2f}" y="{height - 8}" class="axis" '
                        f'text-anchor="middle">{escape(str(p[label_key]))}</text>')
