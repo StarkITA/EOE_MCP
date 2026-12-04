@@ -36,6 +36,11 @@ class TokenData(BaseModel):
         return time.time() >= self.expires_at - 60  # 60s buffer
 
 
+# tokens.json is shared by every client; lookups for several characters can run
+# in parallel threads, so writes are serialized.
+_TOKEN_FILE_LOCK = threading.RLock()
+
+
 class TokenStore:
     """Manages persistent storage of OAuth tokens."""
 
@@ -67,14 +72,16 @@ class TokenStore:
 
     def save_token(self, token: TokenData) -> None:
         # Reload first: several stores (one per client) may share the file.
-        self._load()
-        self._tokens[token.character_id] = token
-        self._save()
+        with _TOKEN_FILE_LOCK:
+            self._load()
+            self._tokens[token.character_id] = token
+            self._save()
 
     def remove(self, character_id: int) -> None:
-        self._load()
-        self._tokens.pop(character_id, None)
-        self._save()
+        with _TOKEN_FILE_LOCK:
+            self._load()
+            self._tokens.pop(character_id, None)
+            self._save()
 
 
 class _CallbackHandler(BaseHTTPRequestHandler):

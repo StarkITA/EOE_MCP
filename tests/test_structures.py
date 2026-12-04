@@ -68,7 +68,7 @@ def fresh_cache():
 
 def test_find_structures_filters_by_system_and_merges_sources():
     client = FakeClient()
-    out = structures.find_structures_in_system(client, SYSTEM, "5LJ-MD")
+    out = structures.find_structures_in_system(client, SYSTEM, "5LJ-MD", include_assets=True)
     assert set(out["structures"]) == {RAITARU, ATHANOR_FOREIGN}
     assert out["structures"][RAITARU]["found_via"] == ["assets", "search"]
     assert out["inaccessible"] == 1
@@ -84,7 +84,8 @@ def test_structure_info_and_denials_are_cached():
 
 
 def test_missing_search_scope_warns():
-    out = structures.find_structures_in_system(FakeClient(search_403=True), SYSTEM, "5LJ-MD")
+    out = structures.find_structures_in_system(
+        FakeClient(search_403=True), SYSTEM, "5LJ-MD", include_assets=True)
     assert set(out["structures"]) == {RAITARU}  # still found via assets
     assert "esi-search.search_structures.v1" in out["warnings"][0]
 
@@ -139,3 +140,19 @@ def test_list_structures_tool_and_save_from_structure(server):
 
 def test_save_requires_system_without_structure(server):
     assert "error" in json.loads(mcp_server.save_industry_facility(name="x"))
+
+
+def test_slow_lookups_return_partial_results(monkeypatch):
+    import time as _time
+
+    class Slow(FakeClient):
+        def get(self, path, authenticated=True, params=None):
+            if path.startswith("/universe/structures/") and str(ATHANOR_FOREIGN) in path:
+                _time.sleep(2)
+            return super().get(path, authenticated, params)
+
+    start = _time.monotonic()
+    out = structures.find_structures_in_system(Slow(), SYSTEM, "5LJ-MD", timeout=0.5)
+    assert _time.monotonic() - start < 1.5
+    assert RAITARU in out["structures"] and ATHANOR_FOREIGN not in out["structures"]
+    assert any("Timed out" in w for w in out["warnings"])

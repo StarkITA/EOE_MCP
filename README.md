@@ -729,7 +729,7 @@ A profile describes one place where you install jobs. Save it once, then refer t
 | Locations of the character's assets | `esi-assets.read_assets.v1` |
 | The corporation's own structures, with their services | `esi-corporations.read_structures.v1` and the Station Manager role |
 
-Each result has `structure_id`, `name`, `type_name`, `structure_type` (the key used by facility profiles, or `null` for types without industry bonuses), `owner_name`, `found_via`, `accessible_by`, `services` (corporation structures only) and `facility_profile` if you already saved one. Pass `all_characters=true` to combine what all your characters can see. Structure details are cached for 24 hours.
+Each result has `structure_id`, `name`, `type_name`, `structure_type` (the key used by facility profiles, or `null` for types without industry bonuses), `owner_name`, `found_via`, `accessible_by`, `services` (corporation structures only) and `facility_profile` if you already saved one. Pass `all_characters=true` to combine what all your characters can see (checked in parallel), and `include_assets=true` to also scan asset locations (slow with large asset lists, off by default). Structure details are cached for 24 hours, and the tool answers within about 40 seconds: if ESI is slow it returns what it found so far with a warning, and asking again is faster thanks to the cache.
 
 > The two structure scopes were added in this version. Add them to `scopes` in your `config.yaml` and to your application on developers.eveonline.com, then log your characters in again.
 

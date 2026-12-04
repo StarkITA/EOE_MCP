@@ -105,11 +105,12 @@ def list_authenticated_characters() -> str:
     if not chars:
         return "No authenticated characters. Run `python cli.py login` to add one."
     result = []
+    default_id = _active_character_id if _active_character_id in chars else next(iter(chars))
     for cid, token in chars.items():
         entry: dict[str, Any] = {
             "character_id": cid,
             "character_name": token.character_name,
-            "is_active": cid == _active_character_id,
+            "is_active": cid == default_id,
             "token_valid": not token.is_expired,
         }
         # Try to enrich with live data (best-effort)
@@ -1041,7 +1042,7 @@ def list_structures(
     solar_system: str,
     character_id: int | None = None,
     all_characters: bool = False,
-    include_assets: bool = True,
+    include_assets: bool = False,
     include_npc_stations: bool = True,
 ) -> str:
     """List player structures (Raitaru, Azbel, Sotiyo, Athanor, Tatara, citadels...)
@@ -1057,7 +1058,7 @@ def list_structures(
         solar_system: Solar system name or ID, e.g. "5LJ-MD".
         character_id: Character whose access is used (default: active character).
         all_characters: Combine what every logged-in character can see.
-        include_assets: Also scan asset locations (slower for large asset lists).
+        include_assets: Also scan asset locations (slow for large asset lists).
         include_npc_stations: Include NPC stations in the system.
     """
     public = _get_public_client()
@@ -1070,12 +1071,31 @@ def list_structures(
     rows: dict[int, dict[str, Any]] = {}
     warnings: set[str] = set()
     inaccessible = 0
-    for client in clients:
+
+    def character_name(client: ESIClient) -> str:
         token = client.auth.token_store.get(client.character_id) if client.auth else None
-        name = token.character_name if token else str(client.character_id)
+        return token.character_name if token else str(client.character_id)
+
+    # Characters are checked in parallel; each search has its own time budget so
+    # the tool answers well within MCP client timeouts.
+    from concurrent.futures import ThreadPoolExecutor, wait
+    pool = ThreadPoolExecutor(max_workers=min(len(clients), 4) or 1)
+    futures = {
+        pool.submit(structures.find_structures_in_system, c, system["id"], system["name"],
+                    include_assets=include_assets, timeout=35.0): c
+        for c in clients
+    }
+    npc_future = pool.submit(structures.get_npc_stations, public, system["id"]) \
+        if include_npc_stations else None
+    done, not_done = wait(futures, timeout=40.0)
+    pool.shutdown(wait=False, cancel_futures=True)
+    for future in not_done:
+        warnings.add(f"{character_name(futures[future])}: timed out, ask again (results are cached).")
+    for future in done:
+        client = futures[future]
+        name = character_name(client)
         try:
-            found = structures.find_structures_in_system(
-                client, system["id"], system["name"], include_assets=include_assets)
+            found = future.result()
         except (ESIError, RuntimeError) as e:
             warnings.add(f"{name}: {e}")
             continue
@@ -1090,11 +1110,11 @@ def list_structures(
             merged["accessible_by"].append(name)
 
     npc = []
-    if include_npc_stations:
+    if npc_future is not None:
         try:
-            npc = structures.get_npc_stations(public, system["id"])
-        except ESIError as e:
-            warnings.add(f"NPC stations: {e}")
+            npc = npc_future.result(timeout=5.0)
+        except Exception as e:  # noqa: BLE001 - ESI error or timeout
+            warnings.add(f"NPC stations: {e or 'timed out'}")
 
     try:
         sde: SDE | None = _get_sde()
