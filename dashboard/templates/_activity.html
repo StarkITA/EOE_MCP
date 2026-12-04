@@ -3,8 +3,9 @@
 <section class="panel">
   <div class="panel-head">
     <div><h2>{{ 'Tutte le attività' if tab == 'Tutto' else tab }}</h2>
-      <div class="muted">{% if tab == 'Contratti' and path != '/contratti' %}<a href="/contratti?month={{ ym }}">Dettaglio per contratto ›</a> · {% endif %}Entrate del mese · {{ ym|month_label }} · uscite {{ ov.expenses|isk }} ISK · netto {{ (t.total - ov.expenses)|isk }} ISK</div></div>
-    <div class="hero">{{ t.total|isk }} ISK</div>
+      <div class="muted">{% if tab == 'Contratti' and path != '/contratti' %}<a href="/contratti?month={{ ym }}">Dettaglio per contratto ›</a> · {% endif %}{% if ov.net %}Netto del mese · entrate {{ t.total|isk }} ISK{% else %}Entrate del mese{% endif %} · {{ ym|month_label }} · uscite {{ ov.expenses|isk }} ISK · netto {% set netto = t.total - ov.expenses %}<span class="{{ 'neg' if netto < 0 else '' }}">{{ netto|isk }} ISK</span></div></div>
+    {% if ov.net %}<div class="hero{{ ' neg' if (t.total - ov.expenses) < 0 else '' }}" title="Netto del mese">{{ (t.total - ov.expenses)|isk }} ISK</div>
+    {% else %}<div class="hero">{{ t.total|isk }} ISK</div>{% endif %}
   </div>
 
   <div class="grid g2" style="margin-top:16px">
@@ -29,14 +30,15 @@
     <div>
       <h2>Per personaggio</h2>
       <div class="donut-wrap">{{ charts.donut(ov.by_character)|safe }}</div>
-      {{ charts.legend(ov.by_character_all)|safe }}
+      {{ charts.legend(ov.by_character if ov.net else ov.by_character_all)|safe }}
+      {% if ov.net and ov.by_character_all|selectattr('value', 'lt', 0)|list %}<div class="muted small">Il grafico mostra solo chi è in attivo; il netto di tutti è nella tabella.</div>{% endif %}
     </div>
     {% if tab != 'Tutto' %}
     <div>
       <h2>Dettaglio per personaggio</h2>
       <table>
-        <tr><th>Personaggio</th><th class="num">Entrate</th></tr>
-        {% for s in ov.by_character_all %}<tr><td><span class="sw" style="background:{{ s.color }}"></span> {{ s.label }}</td><td class="num">{{ s.value|isk }} ISK</td></tr>{% else %}<tr><td colspan="2" class="muted">Nessuna entrata in questo mese.</td></tr>{% endfor %}
+        <tr><th>Personaggio</th><th class="num">{{ 'Netto' if ov.net else 'Entrate' }}</th></tr>
+        {% for s in ov.by_character_all %}<tr><td><span class="sw" style="background:{{ s.color }}"></span> {{ s.label }}</td><td class="num{{ ' neg' if s.value < 0 else '' }}">{{ s.value|isk }} ISK</td></tr>{% else %}<tr><td colspan="2" class="muted">Nessuna entrata in questo mese.</td></tr>{% endfor %}
       </table>
     </div>
     {% endif %}
@@ -44,7 +46,7 @@
 </section>
 
 <section class="panel">
-  <h2>Entrate giornaliere · {{ ym|month_label }}</h2>
+  <h2>{{ 'Netto giornaliero (entrate − uscite)' if ov.net else 'Entrate giornaliere' }} · {{ ym|month_label }}</h2>
   {% set color = '#338ced' if tab == 'Tutto' else color_for(tab) %}
   {{ charts.bars(ov.days, color=color, label_key='label', value_key='total', label_every=2)|safe }}
 </section>

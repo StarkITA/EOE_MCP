@@ -283,7 +283,7 @@ def test_login_pages_and_add_character(web, env):
     assert "217.00 M ISK" in client.get("/").text
     page = client.get("/contratti").text
     assert "Trit sale" in page and "Buyer Person" in page and "Tritanium" in page
-    assert "Per personaggio" in page and "Entrate giornaliere" in page
+    assert "Per personaggio" in page and "Netto giornaliero" in page
     assert "Tritanium" in client.get("/asset?q=trit").text
 
     r = sso(client, exchanged, make_token(STRANGER, "New Alt"), start="/personaggi/aggiungi")
@@ -319,3 +319,25 @@ def test_settings_add_scheme(monkeypatch, tmp_path):
     s = DashboardSettings.from_env()
     assert s.callback_url == "https://eve-dash.example.com/auth/callback"
     assert s.secure_cookies
+
+
+def test_contracts_net_goes_negative(env):
+    from dashboard import charts
+
+    db, syncer = env["db"], env["syncer"]
+    syncer.run_once()
+    with db.connect() as conn:  # ALT buys a contract for 200M
+        conn.execute("INSERT INTO journal(character_id, id, date, ref_type, category, amount)"
+                     " VALUES (?, 99, ?, 'contract_price', 'Contratti', -200000000.0)",
+                     (ALT, ts(2)))
+    ov = queries.overview(db, MONTH, "Contratti")
+    assert ov["net"]
+    net = {s.key: s.value for s in ov["by_character_all"]}
+    assert net[str(MAIN)] == pytest.approx(74e6) and net[str(ALT)] == pytest.approx(-200e6)
+    assert [s.key for s in ov["by_character"]] == [str(MAIN)]  # donut: positives only
+    assert sum(d["total"] for d in ov["days"]) == pytest.approx(75e6 - 1e6 - 200e6)
+    svg = charts.bars(ov["days"], value_key="total")
+    assert charts.NEGATIVE in svg and ">-" in svg  # negative bar and axis label
+    # Other activities still count income only.
+    assert not queries.overview(db, MONTH, "Ratting")["net"]
+    assert charts.NEGATIVE not in charts.bars([{"label": "1", "value": 5.0}])

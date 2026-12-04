@@ -155,6 +155,18 @@ def expense_total(db: Database, ym: str, category: Optional[str] = None,
     return float(db.scalar(sql, tuple(params), default=0.0))
 
 
+def expense_rows(db: Database, ym: str, category: Optional[str] = None) -> list[dict]:
+    """Every counted expense entry of the month (amount positive)."""
+    start, end = month_bounds(ym)
+    sql = (f"SELECT j.character_id, j.category, j.date, -j.amount AS amount FROM journal j "
+           f"WHERE j.date >= ? AND j.date < ? AND j.amount < 0 AND {COUNTED}")
+    params: list = [start, end]
+    if category:
+        sql += " AND j.category = ?"
+        params.append(category)
+    return [dict(r) for r in db.query(sql, tuple(params))]
+
+
 def activity_stats(rows: list[dict]) -> ActivityStats:
     s = ActivityStats(category=rows[0]["category"] if rows else "")
     s.total = sum(r["amount"] for r in rows)
@@ -164,10 +176,15 @@ def activity_stats(rows: list[dict]) -> ActivityStats:
     return s
 
 
-def overview(db: Database, ym: str, category: Optional[str] = None) -> dict:
+def overview(db: Database, ym: str, category: Optional[str] = None,
+             net: Optional[bool] = None) -> dict:
+    """Month view. With net (default for Contratti, where buying is as common
+    as selling) the daily chart and the per-character figures are income minus
+    expenses, so they can go below zero."""
     from dashboard.categories import color_for
     from dashboard.charts import isk
 
+    net = (category == "Contratti") if net is None else net
     rows = income_rows(db, ym, category)
     chars = characters(db)
     names = {c["character_id"]: c["name"] for c in chars}
@@ -181,6 +198,11 @@ def overview(db: Database, ym: str, category: Optional[str] = None) -> dict:
         by_cat[r["category"]].append(r)
         by_char[r["character_id"]] += r["amount"]
         by_day[r["date"][:10]][r["category"]] += r["amount"]
+    out_by_day: dict[str, float] = defaultdict(float)
+    if net:
+        for r in expense_rows(db, ym, category):
+            by_char[r["character_id"]] -= r["amount"]
+            out_by_day[r["date"][:10]] += r["amount"]
 
     stats = {c: activity_stats(rs) for c, rs in by_cat.items()}
     for c, s in stats.items():
@@ -189,11 +211,12 @@ def overview(db: Database, ym: str, category: Optional[str] = None) -> dict:
                      for c in CATEGORIES if c in stats and stats[c].total > 0]
     char_rows = sorted(
         (Slice(str(cid), names.get(cid, f"#{cid}"), v, color_by_char.get(cid, OTHER_COLOR))
-         for cid, v in by_char.items() if v > 0),
+         for cid, v in by_char.items() if v > 0 or (net and v < 0)),
         key=lambda s: -s.value)
     # Characters beyond the 7 colored slots share one gray "Altri" slice.
-    char_slices = [s for s in char_rows if s.color != OTHER_COLOR]
-    others = [s for s in char_rows if s.color == OTHER_COLOR]
+    # A donut can only show shares of a positive total.
+    char_slices = [s for s in char_rows if s.color != OTHER_COLOR and s.value > 0]
+    others = [s for s in char_rows if s.color == OTHER_COLOR and s.value > 0]
     if others:
         char_slices.append(Slice("others", f"Altri ({len(others)})",
                                  sum(s.value for s in others), OTHER_COLOR))
@@ -213,6 +236,11 @@ def overview(db: Database, ym: str, category: Optional[str] = None) -> dict:
         for c in CATEGORIES:
             if parts.get(c):
                 tip += f"\n{c}: {isk(parts[c])}"
+        if net:
+            spent = out_by_day.get(key, 0.0)
+            tip = (f"{d.day} {MONTHS_IT[d.month - 1]}: netto {isk(total_day - spent)} ISK"
+                   f"\nEntrate: {isk(total_day)}\nUscite: {isk(spent)}")
+            total_day -= spent
         days.append({"date": key, "label": str(d.day), "total": total_day,
                      "parts": dict(parts), "tip": tip})
         d += timedelta(days=1)
@@ -228,6 +256,7 @@ def overview(db: Database, ym: str, category: Optional[str] = None) -> dict:
         "by_character_all": char_rows,
         "days": days,
         "char_colors": color_by_char,
+        "net": net,
     }
 
 
