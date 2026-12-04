@@ -513,6 +513,48 @@ def create_app(
         return JSONResponse([{"name": r["name"], "id": r["id"]} for r in rows])
 
     @page
+    async def project_node(request: Request) -> Response:
+        """Per-component choices: buy/build, ME/TE, BPC cost, facility, price."""
+        pid, tid = request.path_params["pid"], request.path_params["tid"]
+        f = await _form(request)
+        action = f.get("action", "save")
+
+        def num(key: str, lo: float, hi: float) -> Optional[float]:
+            raw = (f.get(key) or "").replace(",", ".").replace(" ", "")
+            if raw == "":
+                return None
+            try:
+                return min(hi, max(lo, float(raw)))
+            except ValueError:
+                return None
+
+        def apply() -> None:
+            if action == "build":
+                ind.set_node(db, pid, tid, build=1)
+            elif action == "buy":
+                ind.set_node(db, pid, tid, build=0)
+            elif action == "subs":
+                sde, _ = _sde_or_error()
+                if sde is not None:
+                    ind.set_node(db, pid, tid, build=1)
+                    ind.build_all_subs(db, sde, pid, tid)
+            elif action == "reset":
+                with db.connect() as conn:
+                    conn.execute("DELETE FROM project_nodes WHERE project_id = ? AND type_id = ?",
+                                 (pid, tid))
+            else:
+                fields: dict = {"price": num("price", 0, 1e15)}
+                if "me" in f:
+                    me, te = num("me", 0, 10), num("te", 0, 20)
+                    fields.update(me=None if me is None else int(me),
+                                  te=None if te is None else int(te),
+                                  bpc_isk_run=num("bpc", 0, 1e15),
+                                  facility=f.get("facility") or None)
+                ind.set_node(db, pid, tid, **fields)
+        await anyio.to_thread.run_sync(apply)
+        return _redirect(f"/industria/progetti/{pid}#n{tid}")
+
+    @page
     async def project_remove_item(request: Request) -> Response:
         pid, iid = request.path_params["pid"], request.path_params["iid"]
         await anyio.to_thread.run_sync(lambda: ind.remove_item(db, pid, iid))
@@ -565,6 +607,7 @@ def create_app(
                     "solar_system_name": existing.solar_system_name or "",
                     "structure_id": existing.structure_id or "",
                     "notes": existing.notes or "",
+                    "supercapital_yard": existing.supercapital_yard,
                     "taxes": {k: existing.tax_rates.get(k, existing.tax_rate if k == "manufacturing" else "")
                               for k in ind.TAX_KINDS},
                     "rigs": [r.name for r in existing.rigs],
@@ -578,6 +621,7 @@ def create_app(
                     "solar_system_id": qp.get("system_id", ""),
                     "solar_system_name": qp.get("system_name", ""),
                     "structure_id": qp.get("structure_id", ""), "notes": "",
+                    "supercapital_yard": False,
                     "taxes": {k: "" for k in ind.TAX_KINDS}, "rigs": [],
                 }
             form["rigs"] = (form["rigs"] + [""] * ind.RIG_SLOTS)[:max(ind.RIG_SLOTS, len(form["rigs"]))]
@@ -641,7 +685,8 @@ def create_app(
                 security_status=sysinfo.get("security_status", 0.0),
                 tax_rate=taxes.get("manufacturing", old.tax_rate if old else 0.0),
                 tax_rates=taxes, rigs=rigs, structure_id=structure_id,
-                notes=f.get("notes") or None)
+                notes=f.get("notes") or None,
+                supercapital_yard=f.get("supercapital_yard") == "1")
             store.save(profile)
             if old and old.name.lower() != name.lower():
                 store.delete(old.name)
@@ -782,6 +827,7 @@ def create_app(
         Route("/industria/progetti/{pid:int}/oggetti/{iid:int}/rimuovi", project_remove_item,
               methods=["POST"]),
         Route("/industria/progetti/{pid:int}/elimina", project_delete, methods=["POST"]),
+        Route("/industria/progetti/{pid:int}/nodi/{tid:int}", project_node, methods=["POST"]),
         Route("/industria/prodotti", products_suggest),
         Route("/industria/sistemi", systems_suggest),
         Route("/industria/strutture", facilities_page),

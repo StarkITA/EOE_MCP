@@ -177,6 +177,18 @@ CREATE TABLE IF NOT EXISTS project_items (
     quantity         INTEGER NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS project_nodes (     -- per-component choices in a project
+    project_id       INTEGER NOT NULL,
+    type_id          INTEGER NOT NULL,
+    build            INTEGER,                 -- 1 build, 0 buy, NULL project default
+    me               INTEGER,
+    te               INTEGER,
+    facility         TEXT,                    -- facility profile name, NULL = automatic
+    bpc_isk_run      REAL,
+    price            REAL,                    -- unit price override
+    PRIMARY KEY (project_id, type_id)
+);
+
 CREATE TABLE IF NOT EXISTS snapshots (
     character_id     INTEGER NOT NULL,
     date             TEXT NOT NULL,           -- YYYY-MM-DD, last value of the day

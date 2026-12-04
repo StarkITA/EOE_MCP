@@ -30,6 +30,7 @@
   </div>
   {% for size, names in rig_options.items() %}<datalist id="rigs-{{ size }}">{% for n in names %}<option value="{{ n }}">{% endfor %}</datalist>{% endfor %}
   <p class="muted small" id="rig-hint"></p>
+  <label class="check" id="supercap-yard"><input type="checkbox" name="supercapital_yard" value="1" {{ 'checked' if form.supercapital_yard }}> Cantiere supercapital: questa struttura è nel sistema con l'upgrade per costruire titan e supercarrier</label>
   <label>Note <input type="text" name="notes" value="{{ form.notes }}"></label>
   <div class="actions"><button type="submit">Salva struttura</button></div>
 </form>

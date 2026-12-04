@@ -381,3 +381,128 @@ def test_recommended_me_tooltip(sde, iweb, ienv):
     page = client.get("/industria/blueprint?runs=100&min=1").text
     assert 'data-tip="Oltre ME 3: ME 4' in page
     assert 'data-tip="Oltre ME 3' in client.get("/industria/blueprint/691?runs=100&min=1").text
+
+
+# ── build tree: buy/build per component, rollups, supercapital yard ──
+
+def _yard(name="Yard", flag=True, stype="sotiyo"):
+    return FacilityProfile(name=name, structure_type=stype, solar_system_id=30004345,
+                           security_status=-0.3, tax_rate=1.0, supercapital_yard=flag)
+
+
+def test_tree_buy_or_build_and_rollups(ienv, sde):
+    db = ienv["db"]
+    with db.connect() as conn:
+        conn.execute("INSERT OR REPLACE INTO prices(type_id, average_price, adjusted_price)"
+                     " VALUES (21027, 100000.0, 90000.0), (671, 1e8, 9e7)")
+    pid = ind.create_project(db, "Titan", None, None, False, False)
+    ind.add_item(db, pid, 671, 1)
+    facs = {"yard": _yard()}
+    plan = ind.build_plan(db, sde, ind.get_project(db, pid), facs, {})
+    root = plan["tree"][0]
+    plates = next(c for c in root["children"] if c["type_id"] == 21027)
+    assert not plates["building"] and plates["buildable"] and plates["cost"] == pytest.approx(1e6)
+    trit = next(c for c in root["children"] if c["type_id"] == 34)
+    assert not trit["buildable"]  # base material
+    assert {r["type_id"] for r in plan["raw"]} == {21027, 34}
+
+    # Build the plates instead: their tritanium joins the bill of materials.
+    ind.set_node(db, pid, 21027, build=1, me=10, bpc_isk_run=1000)
+    plan = ind.build_plan(db, sde, ind.get_project(db, pid), facs, {})
+    root = plan["tree"][0]
+    plates = next(c for c in root["children"] if c["type_id"] == 21027)
+    assert plates["building"] and plates["job"].me == 10
+    assert {r["type_id"] for r in plan["raw"]} == {34}
+    trit_qty = plan["raw"][0]["quantity"]
+    # plates: 10 runs x 5000 x 0.9 (ME 10) x 0.99 (Sotiyo hull); titan: 1000 x 0.99 (ME 0)
+    assert trit_qty == 44550 + 990
+    assert plan["bpc_cost"] == pytest.approx(10 * 1000)
+    assert plan["build_cost"] == pytest.approx(trit_qty * 4.0 + plan["job_cost"] + 10_000)
+    assert plan["sell_value"] == pytest.approx(1e8)
+    assert plan["profit"] == pytest.approx(1e8 - plan["build_cost"])
+
+    # Price override on the final product changes the sell value.
+    ind.set_node(db, pid, 671, price=2e8)
+    plan = ind.build_plan(db, sde, ind.get_project(db, pid), facs, {})
+    assert plan["sell_value"] == pytest.approx(2e8)
+
+    # Back to buying the plates.
+    ind.set_node(db, pid, 21027, build=0)
+    plan = ind.build_plan(db, sde, ind.get_project(db, pid), facs, {})
+    assert 21027 in {r["type_id"] for r in plan["raw"]}
+
+
+def test_build_all_subs(ienv, sde):
+    db = ienv["db"]
+    pid = ind.create_project(db, "Titan", None, None, False, False)
+    ind.add_item(db, pid, 671, 1)
+    assert ind.build_all_subs(db, sde, pid, 671) == 1
+    assert ind.node_options(db, pid)[21027]["build"] == 1
+
+
+def test_supercapital_needs_flagged_yard(ienv, sde):
+    db = ienv["db"]
+    pid = ind.create_project(db, "Titan", "Normal", None, False, False)
+    ind.add_item(db, pid, 671, 1)
+    project = ind.get_project(db, pid)
+    normal, yard = _yard("Normal", flag=False), _yard("Yard")
+
+    plan = ind.build_plan(db, sde, project, {"normal": normal}, {})
+    assert any("nessuna struttura salvata" in w for w in plan["warnings"])
+
+    plan = ind.build_plan(db, sde, project, {"normal": normal, "yard": yard}, {})
+    assert plan["jobs"][0].facility_name == "Yard"  # project default overridden
+    assert any("non è nel sistema delle supercapital" in w for w in plan["warnings"])
+
+    # Non-supercap products may use any structure.
+    pid2 = ind.create_project(db, "Rifter", "Normal", None, False, False)
+    ind.add_item(db, pid2, 587, 1)
+    plan = ind.build_plan(db, sde, ind.get_project(db, pid2), {"normal": normal, "yard": yard}, {})
+    assert plan["jobs"][0].facility_name == "Normal" and not plan["warnings"]
+
+
+def test_auto_facility_picks_cheapest(ienv, sde):
+    db = ienv["db"]
+    pid = ind.create_project(db, "R", None, None, False, False)
+    ind.add_item(db, pid, 587, 10)
+    station = FacilityProfile(name="Station", structure_type="npc_station",
+                              solar_system_id=30000142, security_status=0.9)
+    with db.connect() as conn:  # busy trade hub: high cost index
+        conn.execute("INSERT OR REPLACE INTO cost_indices VALUES (30000142, 'manufacturing', 0.2)")
+    plan = ind.build_plan(db, sde, ind.get_project(db, pid), {"station": station, "test sotiyo": SOTIYO}, {})
+    job = plan["jobs"][0]
+    assert job.facility_name == "Test Sotiyo" and job.facility_auto  # cheaper overall
+    ind.set_node(db, pid, 587, facility="Station")
+    plan = ind.build_plan(db, sde, ind.get_project(db, pid), {"station": station, "test sotiyo": SOTIYO}, {})
+    assert plan["jobs"][0].facility_name == "Station" and not plan["jobs"][0].facility_auto
+
+
+def test_calculate_job_warns_supercap_without_yard(sde):
+    from eve_esi.industry_calc import calculate_job
+    assert calculate_job(sde, 671, facility=_yard(flag=False))["warnings"]
+    assert "warnings" not in calculate_job(sde, 671, facility=_yard())
+    assert "warnings" not in calculate_job(sde, 587)
+
+
+def test_tree_page_and_node_actions(iweb, ienv):
+    client, store_path = iweb
+    db = ienv["db"]
+    FacilityStore(store_path).save(_yard("Yard"))
+    pid = ind.create_project(db, "Titan", None, None, False, False)
+    ind.add_item(db, pid, 671, 1)
+    page = client.get(f"/industria/progetti/{pid}").text
+    assert "Albero di produzione" in page and "Costruisci invece" in page
+    assert "materiale di base" in page and "(auto: Yard)" in page
+    r = client.post(f"/industria/progetti/{pid}/nodi/21027", data={"action": "build"},
+                    follow_redirects=False)
+    assert r.status_code == 303 and r.headers["location"].endswith("#n21027")
+    page = client.get(f"/industria/progetti/{pid}").text
+    assert "✓ Costruisco" in page
+    client.post(f"/industria/progetti/{pid}/nodi/21027",
+                data={"me": "8", "te": "16", "bpc": "1 000", "facility": "Yard"})
+    o = ind.node_options(db, pid)[21027]
+    assert (o["me"], o["te"], o["bpc_isk_run"], o["facility"]) == (8, 16, 1000.0, "Yard")
+    client.post(f"/industria/progetti/{pid}/nodi/34", data={"price": "5,5"})
+    assert ind.node_options(db, pid)[34]["price"] == 5.5
+    client.post(f"/industria/progetti/{pid}/nodi/21027", data={"action": "reset"})
+    assert 21027 not in ind.node_options(db, pid)

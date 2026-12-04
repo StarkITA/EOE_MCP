@@ -15,7 +15,7 @@
 {% for v in facilities %}{% set f = v.profile %}
   <div class="char">
     <div class="char-name">{{ f.name }}</div>
-    <div class="meta">{{ f.structure_type|capitalize }} · {{ f.solar_system_name or f.solar_system_id }} ({{ '%.1f'|format(f.security_status) }}, {{ v.security_class }}){% if f.notes %} · {{ f.notes }}{% endif %}</div>
+    <div class="meta">{{ f.structure_type|capitalize }} · {{ f.solar_system_name or f.solar_system_id }} ({{ '%.1f'|format(f.security_status) }}, {{ v.security_class }}){% if f.notes %} · {{ f.notes }}{% endif %}{% if f.supercapital_yard %} · <span class="status-pill ok">Cantiere supercapital</span>{% endif %}</div>
     <table style="margin-top:10px">
       {% for k, label, rate, explicit in v.taxes %}<tr><td class="muted">Tassa {{ label }}</td><td class="num">{{ rate }}%{% if not explicit %} <span class="muted small">(predefinita)</span>{% endif %}</td></tr>{% endfor %}
     </table>

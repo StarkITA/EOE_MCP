@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_build_node.html" import build_node %}
 {% block title %}{{ project.name }} · Industria{% endblock %}
 {% block content %}
 <div class="head"><div><h1>{{ project.name }}</h1><div class="sub"><a href="/industria/progetti">‹ Progetti</a></div></div>
@@ -29,27 +30,37 @@
     <form method="post" action="/industria/progetti/{{ project.id }}" class="stack">
       <label>Nome <input type="text" name="name" value="{{ project.name }}"></label>
       <label>Struttura per manufacture
-        <select name="manufacturing_facility"><option value="">— nessuna (stazione NPC, senza bonus) —</option>
+        <select name="manufacturing_facility"><option value="">— automatica (la più conveniente) —</option>
           {% for f in facilities %}<option {{ 'selected' if project.manufacturing_facility and f.name|lower == project.manufacturing_facility|lower }}>{{ f.name }}</option>{% endfor %}</select></label>
       <label>Struttura per reazioni
-        <select name="reaction_facility"><option value="">— nessuna —</option>
+        <select name="reaction_facility"><option value="">— automatica (la più conveniente) —</option>
           {% for f in facilities %}<option {{ 'selected' if project.reaction_facility and f.name|lower == project.reaction_facility|lower }}>{{ f.name }}</option>{% endfor %}</select></label>
-      <label class="check"><input type="checkbox" name="build_components" value="1" {{ 'checked' if project.build_components }}> Costruisci anche i componenti</label>
-      <label class="check"><input type="checkbox" name="build_reactions" value="1" {{ 'checked' if project.build_reactions }}> Costruisci anche le reazioni</label>
+      <label class="check"><input type="checkbox" name="build_components" value="1" {{ 'checked' if project.build_components }}> Costruisci i componenti (predefinito)</label>
+      <label class="check"><input type="checkbox" name="build_reactions" value="1" {{ 'checked' if project.build_reactions }}> Costruisci le reazioni (predefinito)</label>
+      <p class="muted small">Nell'albero qui sotto puoi scegliere componente per componente se comprarlo o costruirlo.</p>
       <button type="submit">Salva</button>
     </form>
   </section>
 </div>
 
 {% if plan and project["items"] %}
-{% if plan.needs_manufacturing_facility %}<div class="notice">Nessuna struttura per manufacture: calcolo come stazione NPC, senza bonus e senza costo del job.</div>{% endif %}
-{% if plan.needs_reaction_facility %}<div class="notice">Ci sono reazioni ma nessuna struttura per reazioni: niente bonus e niente costo del job per quelle.</div>{% endif %}
-<div class="grid g4" style="margin-bottom:18px">
-  <div class="tile"><div class="k">Blueprint necessari</div><div class="v">{{ plan.blueprints|length }}</div><div class="s">{{ plan.jobs|length }} job</div></div>
-  <div class="tile"><div class="k">BPO mancanti</div><div class="v {{ 'neg' if plan.missing_bpo else 'pos' }}">{{ plan.missing_bpo }}</div><div class="s">esclusi T2/T3 (si fanno da invenzione)</div></div>
-  <div class="tile"><div class="k">Materiali di base</div><div class="v">{{ plan.raw_value|isk }} ISK</div><div class="s">prezzo medio CCP</div></div>
-  <div class="tile"><div class="k">Costo dei job</div><div class="v">{{ plan.job_cost|isk }} ISK</div><div class="s">indice di costo + tasse + SCC</div></div>
+{% if plan.needs_manufacturing_facility %}<div class="notice">Nessuna struttura salvata per manufacture: calcolo come stazione NPC, senza bonus e senza costo del job.</div>{% endif %}
+{% if plan.needs_reaction_facility %}<div class="notice">Ci sono reazioni ma nessuna struttura salvata che le possa fare: niente bonus e niente costo del job per quelle.</div>{% endif %}
+{% for w in plan.warnings %}<div class="notice err">{{ w }}</div>{% endfor %}
+<div class="grid g6" style="margin-bottom:18px">
+  <div class="tile"><div class="k">Costo build</div><div class="v">{{ plan.build_cost|isk }}</div><div class="s">tutto compreso</div></div>
+  <div class="tile"><div class="k">Acquisti</div><div class="v">{{ plan.raw_value|isk }}</div><div class="s">materiali da comprare</div></div>
+  <div class="tile"><div class="k">Install</div><div class="v">{{ plan.job_cost|isk }}</div><div class="s">indice di costo + tasse + SCC</div></div>
+  <div class="tile"><div class="k">BPC</div><div class="v">{{ plan.bpc_cost|isk }}</div><div class="s">ISK/run indicati</div></div>
+  <div class="tile"><div class="k">Valore di vendita</div><div class="v">{{ plan.sell_value|isk }}</div><div class="s">prezzo medio CCP o personalizzato</div></div>
+  <div class="tile"><div class="k">Profitto</div><div class="v {{ 'pos' if plan.profit > 0 else 'neg' }}">{{ plan.profit|isk }}</div><div class="s">{% if plan.profit_pct is not none %}{{ '%+.1f'|format(plan.profit_pct) }}%{% endif %} · BPO mancanti: {{ plan.missing_bpo }}</div></div>
 </div>
+
+<section class="panel">
+  <h2>Albero di produzione</h2>
+  <div class="btree">{% for n in plan.tree %}{{ build_node(n, project, facilities) }}{% endfor %}</div>
+  <p class="muted small">Struttura "auto": quella salvata che rende il job più economico (materiali + install), salvo quella scelta nel progetto. Titan e supercarrier vanno solo sulle strutture con il flag "cantiere supercapital". Skill a livello 5; i costi dei componenti costruiti salgono fino al prodotto finale.</p>
+</section>
 
 <section class="panel">
   <h2>Blueprint</h2>
@@ -69,31 +80,10 @@
 </section>
 
 <section class="panel">
-  <h2>Job</h2>
+  <h2>Distinta materiali da comprare</h2>
   <div class="table-scroll"><table>
-    <tr><th>Prodotto</th><th>Attività</th><th class="num">Run</th><th class="num">Unità</th><th>ME/TE usati</th><th>Struttura</th><th>Tassa</th><th class="num">Costo job</th><th class="num">Tempo</th></tr>
-    {% for j in plan.jobs %}{% set r = j.result %}{% set jc = r.get('job_cost') %}
-    <tr>
-      <td>{{ '· ' * j.depth }}{{ r.product.name }}</td>
-      <td class="muted">{{ 'Reazione' if j.activity == 'reaction' else 'Manufacture' }}</td>
-      <td class="num">{{ '{:,}'.format(j.runs) }}</td>
-      <td class="num">{{ '{:,}'.format(r.product.quantity) }}<div class="muted small">servono {{ '{:,}'.format(j.quantity_needed) }}</div></td>
-      <td class="small">{{ j.me }} / {{ j.te }}<div class="muted">{{ j.me_source }}</div></td>
-      <td class="small">{{ r.facility_name or 'NPC' }}{% if r.modifiers.rigs_applied %}<div class="muted">{{ r.modifiers.rigs_applied|map(attribute='name')|join(', ') }}</div>{% endif %}</td>
-      <td class="small">{% if jc %}{{ tax_labels_it.get(jc.facility_tax_kind, jc.facility_tax_kind) }} {{ jc.facility_tax_rate_pct }}%{% else %}<span class="muted">—</span>{% endif %}</td>
-      <td class="num">{{ jc.total|isk if jc else '—' }}</td>
-      <td class="num">{{ r.time }}</td>
-    </tr>
-    {% endfor %}
-  </table></div>
-  <p class="muted small">Skill ipotizzate a livello 5. Indici di costo da ESI (aggiornati ogni ora), EIV dai prezzi adjusted CCP. Le quantità sono aggregate su tutto l'albero.</p>
-</section>
-
-<section class="panel">
-  <h2>Materiali da comprare</h2>
-  <div class="table-scroll"><table>
-    <tr><th></th><th>Materiale</th><th class="num">Quantità</th><th class="num">Valore stimato</th></tr>
-    {% for m in plan.raw %}<tr><td class="icon"><img src="{{ IMAGE_SERVER }}/types/{{ m.type_id }}/icon?size=32" alt="" loading="lazy"></td><td>{{ m.name }}</td><td class="num">{{ '{:,}'.format(m.quantity) }}</td><td class="num">{{ m.value|isk }}</td></tr>{% endfor %}
+    <tr><th></th><th>Materiale</th><th class="num">Quantità</th><th class="num">Prezzo unitario</th><th class="num">Valore stimato</th></tr>
+    {% for m in plan.raw %}<tr><td class="icon"><img src="{{ IMAGE_SERVER }}/types/{{ m.type_id }}/icon?size=32" alt="" loading="lazy"></td><td>{{ m.name }}{% if m.override %} <span class="status-pill warn">personalizzato</span>{% endif %}</td><td class="num">{{ '{:,}'.format(m.quantity) }}</td><td class="num">{{ m.unit_price|isk }}</td><td class="num">{{ m.value|isk }}</td></tr>{% endfor %}
   </table></div>
 </section>
 {% endif %}

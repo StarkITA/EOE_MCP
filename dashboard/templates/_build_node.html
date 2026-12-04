@@ -1,0 +1,59 @@
+{# One node of the build tree, recursive. Expects project, facilities #}
+{% macro build_node(n, project, facilities) %}
+{% set j = n.job %}
+<div class="bnode{{ ' building' if n.building }}{{ ' root' if n.is_root }}" id="n{{ n.type_id }}">
+  <div class="bnode-row">
+    <div class="bnode-name">
+      <img src="{{ IMAGE_SERVER }}/types/{{ n.type_id }}/icon?size=64" alt="" loading="lazy">
+      <div><div class="nm">{{ n.name }}</div>
+        <div class="badges">
+          {% if not n.buildable %}<span class="status-pill">materiale di base</span>{% endif %}
+          {% if n.activity == 'reaction' %}<span class="status-pill">reazione</span>{% endif %}
+          {% if n.price_override is not none %}<span class="status-pill warn">prezzo personalizzato</span>{% endif %}
+        </div></div>
+    </div>
+    <div class="bnode-stat"><div class="k">Quantità</div><div class="v">{{ '{:,}'.format(n.quantity) }}</div></div>
+    <div class="bnode-stat"><div class="k">{{ 'Costo unitario' if n.building else 'Prezzo unitario' }}</div><div class="v">{{ n.unit_cost|isk }}</div></div>
+    <div class="bnode-stat"><div class="k">{{ 'Costo build' if n.building else 'Costo acquisto' }}</div><div class="v">{{ n.cost|isk }}</div></div>
+    <div class="bnode-stat"><div class="k">Install</div><div class="v">{{ n.install|isk if n.building else '—' }}</div></div>
+    <div class="bnode-stat"><div class="k">BPC</div><div class="v">{{ n.bpc|isk if n.building and n.bpc else '—' }}</div></div>
+    {% if n.is_root %}<div class="bnode-stat"><div class="k">Profitto</div><div class="v {{ 'pos' if n.profit > 0 else 'neg' }}">{{ n.profit|isk }}</div></div>{% endif %}
+
+    <div class="bnode-controls">
+      {% if n.building %}
+      <form method="post" action="/industria/progetti/{{ project.id }}/nodi/{{ n.type_id }}" class="bnode-form">
+        <label>ME<input type="number" name="me" min="0" max="10" value="{{ j.me }}"></label>
+        <label>TE<input type="number" name="te" min="0" max="20" value="{{ j.te }}"></label>
+        <label>BPC ISK/run<input type="text" name="bpc" value="{{ '%.0f'|format(n.bpc_isk_run) if n.bpc_isk_run else '' }}" placeholder="0"></label>
+        {% if n.is_root %}<label>Prezzo vendita<input type="text" name="price" value="{{ '%.0f'|format(n.price_override) if n.price_override is not none else '' }}" placeholder="{{ '%.0f'|format(n.price) }}"></label>{% endif %}
+        <label class="wide">Struttura<select name="facility">
+          <option value="">(auto{{ ': ' ~ j.facility_name if j.facility_auto and j.facility_name else '' }})</option>
+          {% for f in facilities %}<option {{ 'selected' if n.facility_choice and f.name|lower == n.facility_choice|lower }}>{{ f.name }}</option>{% endfor %}</select></label>
+        <button type="submit" class="ghost">Salva</button>
+      </form>
+      <div class="muted small">{{ j.runs }} run · {{ j.result.time }} · {{ j.facility_name or 'stazione NPC' }} · {{ j.me_source }}</div>
+      {% elif n.buildable or not n.is_root %}
+      <form method="post" action="/industria/progetti/{{ project.id }}/nodi/{{ n.type_id }}" class="bnode-form">
+        <label>Prezzo unitario<input type="text" name="price" value="{{ '%.2f'|format(n.price_override) if n.price_override is not none else '' }}" placeholder="{{ '%.2f'|format(n.price) }}"></label>
+        <button type="submit" class="ghost">Salva</button>
+      </form>
+      {% endif %}
+    </div>
+
+    <div class="bnode-actions">
+      {% if n.building and not n.is_root %}
+        <form method="post" action="/industria/progetti/{{ project.id }}/nodi/{{ n.type_id }}"><button name="action" value="buy" class="building-btn" title="Clic per comprarlo invece">✓ Costruisco</button></form>
+      {% elif n.buildable and not n.is_root %}
+        <form method="post" action="/industria/progetti/{{ project.id }}/nodi/{{ n.type_id }}"><button name="action" value="build" class="ghost">Costruisci invece</button></form>
+      {% endif %}
+      {% if n.building and n.children|selectattr('buildable')|list %}
+        <form method="post" action="/industria/progetti/{{ project.id }}/nodi/{{ n.type_id }}"><button name="action" value="subs" class="ghost">↧ Costruisci tutti i sotto</button></form>
+      {% endif %}
+      {% if n.choice is not none or n.price_override is not none or n.facility_choice %}
+        <form method="post" action="/industria/progetti/{{ project.id }}/nodi/{{ n.type_id }}"><button name="action" value="reset" class="ghost small" title="Torna alle impostazioni del progetto">Ripristina</button></form>
+      {% endif %}
+    </div>
+  </div>
+  {% if n.children %}<div class="bnode-children">{% for c in n.children %}{{ build_node(c, project, facilities) }}{% endfor %}</div>{% endif %}
+</div>
+{% endmacro %}
