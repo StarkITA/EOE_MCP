@@ -569,6 +569,23 @@ def analyse_blueprint(sde: SDE, ctx: dict[str, Any], blueprint_type_id: int, cur
                       settings=settings)
 
 
+def next_level_tip(analysis: Any, runs: int) -> str:
+    """Tooltip for the recommended ME: what the level after it would take and give."""
+    from dashboard.charts import isk
+    if analysis.recommended >= 10:
+        return f"ME {analysis.recommended}: già al massimo."
+    nxt = next((lv for lv in analysis.levels if lv.level == analysis.recommended + 1), None)
+    if nxt is None:
+        return ""
+    why = ("non si ripaga" if nxt.net <= 0 else
+           f"rende {isk(nxt.isk_per_hour)} ISK/ora, sotto il minimo")
+    return (f"Oltre ME {analysis.recommended}: ME {nxt.level} richiederebbe "
+            f"{format_duration(nxt.seconds)} di ricerca in più.\n"
+            f"Risparmio extra rispetto a ME {analysis.recommended}: {isk(nxt.savings_total)} ISK "
+            f"su {runs} run ({isk(nxt.savings_per_run)} a run).\n"
+            f"Costo del job {isk(nxt.cost)} ISK, netto {isk(nxt.net)} ISK: {why}.")
+
+
 def blueprint_catalogue(db: Database, sde: Optional[SDE], owned: dict[int, list[OwnedBlueprint]],
                         research_facility: Optional[FacilityProfile],
                         manufacturing_facility: Optional[FacilityProfile],
@@ -592,6 +609,7 @@ def blueprint_catalogue(db: Database, sde: Optional[SDE], owned: dict[int, list[
             todo_seconds = sum(lv.seconds for lv in analysis.levels if lv.level <= analysis.recommended)
         bp = sde.get_blueprint(type_id) if sde else None
         rows.append({
+            "tip": next_level_tip(analysis, settings.expected_runs) if analysis else "",
             "type_id": type_id, "name": name, "bpos": bpos, "bpcs": bpcs,
             "bpc_runs": sum(max(b.runs, 0) for b in bpcs),
             "characters": sorted({b.character_name for b in items}),

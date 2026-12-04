@@ -192,3 +192,4 @@ form.params label { display: flex; flex-direction: column; gap: 4px; font-size: 
 form.params input[type=number] { width: 120px; }
 form.filters label.check { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--text); }
 tr.dim td { opacity: .55; }
+.has-tip { cursor: help; }

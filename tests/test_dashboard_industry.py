@@ -363,3 +363,21 @@ def test_system_autocomplete(iweb, ienv):
     assert ind.search_systems(ienv["db"], "%") == []
     assert client.get("/industria/sistemi?q=JI").json() == [{"name": "Jita", "id": 30000142}]
     assert 'data-suggest="/industria/sistemi"' in client.get("/industria/strutture").text
+
+
+def test_recommended_me_tooltip(sde, iweb, ienv):
+    from dashboard.research import ResearchSettings, analyse_me
+    prices = {34: 4.0, 35: 10.0, 36: 60.0}
+    a = analyse_me(sde, 691, 0, prices=prices, adjusted=prices,
+                   settings=ResearchSettings(expected_runs=100))
+    tip = ind.next_level_tip(a, 100)
+    assert "Oltre ME 3: ME 4" in tip and "188.00 k ISK su 100 run" in tip and "sotto il minimo" in tip
+    a10 = analyse_me(sde, 691, 10, prices=prices, adjusted=prices)
+    assert "già al massimo" in ind.next_level_tip(a10, 100)
+
+    client, _ = iweb
+    with ienv["db"].connect() as conn:
+        conn.execute("UPDATE blueprints SET me = 0 WHERE type_id = 691")
+    page = client.get("/industria/blueprint?runs=100&min=1").text
+    assert 'data-tip="Oltre ME 3: ME 4' in page
+    assert 'data-tip="Oltre ME 3' in client.get("/industria/blueprint/691?runs=100&min=1").text

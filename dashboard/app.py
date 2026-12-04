@@ -746,6 +746,8 @@ def create_app(
                 analysis.product_type_id else None
             return {"type_id": type_id, "bp_name": name, "bpos": bpos, "bpcs": bpcs,
                     "analysis": analysis, "product": product, "sde_error": sde_error,
+                    "next_tip": ind.next_level_tip(analysis, settings.expected_runs)
+                    if analysis and not analysis.error else "",
                     "facilities": list(facilities.values()), "params": params,
                     "settings": settings}
         data = await anyio.to_thread.run_sync(build)
