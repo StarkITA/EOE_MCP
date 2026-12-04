@@ -7,6 +7,7 @@ Run with:
 
 from __future__ import annotations
 
+import html
 import json
 import sys
 import time
@@ -22,6 +23,7 @@ from eve_esi.endpoints import skills as skills_mod
 from eve_esi import industry_calc
 from eve_esi.facilities import FacilityProfile, FacilityStore, RigProfile
 from eve_esi.sde import SDE, SDEManager
+from eve_esi.remote import PendingLogins
 
 # Initialize MCP server
 mcp = FastMCP(
@@ -34,6 +36,10 @@ mcp = FastMCP(
         "and manage their EVE Online activities."
     ),
 )
+
+# Set by main() when serving over HTTP; enables the browser login tool.
+_http_mode = False
+_pending_logins = PendingLogins()
 
 # Global client instance - lazily initialized
 _config: AppConfig | None = None
@@ -123,6 +129,29 @@ def list_authenticated_characters() -> str:
             entry["location"] = "unavailable"
         result.append(entry)
     return json.dumps(result, indent=2)
+
+
+@mcp.tool()
+def start_character_login() -> str:
+    """Start an EVE SSO login to add (or re-authorize) a character.
+
+    Only when the server runs over HTTP (remote mode). Returns a link to open in
+    a browser; after logging in, EVE redirects to this server's callback and the
+    character is saved. Then use list_authenticated_characters to confirm.
+    """
+    if not _http_mode:
+        return json.dumps({"error": "Browser login from the assistant needs the HTTP transport. "
+                                    "Run `eve-esi login` on the server instead."})
+    from eve_esi.auth import EVEAuth
+    config = _get_config()
+    url = _pending_logins.start(EVEAuth(config))
+    out = {"login_url": url, "expires_in_minutes": _pending_logins.ttl // 60,
+           "callback_url": config.eve_sso.callback_url}
+    if "localhost" in config.eve_sso.callback_url or "127.0.0.1" in config.eve_sso.callback_url:
+        out["warning"] = ("callback_url points to localhost: set it to this server's public "
+                          "URL (e.g. https://eve.example.com/callback) in config.yaml and in "
+                          "your EVE developer application.")
+    return json.dumps(out, indent=2)
 
 
 @mcp.tool()
@@ -1103,18 +1132,98 @@ def calculate_industry_job(
 # Entry Point
 # ──────────────────────────────────────────────
 
-def main():
-    """Run the MCP server."""
-    transport = "stdio"
-    if "--transport" in sys.argv:
-        idx = sys.argv.index("--transport")
-        if idx + 1 < len(sys.argv):
-            transport = sys.argv[idx + 1]
+def _register_http_routes(callback_path: str) -> None:
+    """Routes served next to the MCP endpoint when running over HTTP."""
+    from starlette.requests import Request
+    from starlette.responses import HTMLResponse, JSONResponse
 
-    if transport == "sse":
-        mcp.run(transport="sse")
-    else:
+    @mcp.custom_route("/health", methods=["GET"])
+    async def health(request: Request) -> JSONResponse:
+        return JSONResponse({"status": "ok"})
+
+    @mcp.custom_route(callback_path, methods=["GET"])
+    async def sso_callback(request: Request) -> HTMLResponse:
+        import anyio
+        from eve_esi.auth import EVEAuth
+
+        params = request.query_params
+        if "error" in params:
+            msg = html.escape(params.get("error_description", params["error"]))
+            return HTMLResponse(f"<h1>Login failed</h1><p>{msg}</p>", status_code=400)
+        found, verifier = _pending_logins.pop(params.get("state"))
+        if not found or "code" not in params:
+            return HTMLResponse(
+                "<h1>Login failed</h1><p>Unknown or expired login. "
+                "Ask the assistant for a new login link.</p>", status_code=400)
+        auth = EVEAuth(_get_config())
+        try:
+            token = await anyio.to_thread.run_sync(auth.complete_login, params["code"], verifier)
+        except Exception as e:  # noqa: BLE001 - shown to the user
+            return HTMLResponse(f"<h1>Login failed</h1><p>{html.escape(str(e))}</p>", status_code=400)
+        _clients.pop(token.character_id, None)
+        name = html.escape(token.character_name)
+        return HTMLResponse(
+            f"<h1>Logged in as {name}</h1><p>You can close this window "
+            "and return to your assistant.</p>")
+
+
+def main():
+    """Run the MCP server (stdio by default; see README "Remote access")."""
+    from eve_esi.remote import BearerTokenMiddleware, RemoteSettings
+
+    global _http_mode
+    try:
+        settings = RemoteSettings.from_env_and_args(sys.argv[1:])
+        settings.check_auth_config()
+    except ValueError as e:
+        print(f"Error: {e}", file=sys.stderr)
+        sys.exit(2)
+
+    if settings.transport == "stdio":
         mcp.run(transport="stdio")
+        return
+
+    import uvicorn
+    from urllib.parse import urlparse
+    from mcp.server.transport_security import TransportSecuritySettings
+
+    mcp.settings.host = settings.host
+    mcp.settings.port = settings.port
+    if settings.allowed_hosts:
+        mcp.settings.transport_security = TransportSecuritySettings(
+            enable_dns_rebinding_protection=True,
+            allowed_hosts=settings.allowed_hosts,
+            allowed_origins=settings.allowed_origins,
+        )
+    elif settings.host not in ("127.0.0.1", "localhost", "::1"):
+        # Behind a reverse proxy the Host header is the public domain.
+        mcp.settings.transport_security = TransportSecuritySettings(
+            enable_dns_rebinding_protection=False)
+
+    # The SSO callback is served on the path of callback_url, unless the reverse
+    # proxy rewrites paths (EVE_MCP_CALLBACK_PATH).
+    callback_path = settings.callback_path
+    if not callback_path:
+        try:
+            callback_path = urlparse(_get_config().eve_sso.callback_url).path or "/callback"
+        except ValueError:
+            callback_path = "/callback"  # no config yet; login tool will report it
+    _register_http_routes(callback_path)
+    _http_mode = True
+
+    if settings.transport == "sse":
+        mcp.settings.sse_path = settings.path
+        app = mcp.sse_app()
+    else:
+        mcp.settings.streamable_http_path = settings.path
+        app = mcp.streamable_http_app()
+    if settings.auth_token:
+        app = BearerTokenMiddleware(app, settings.auth_token, {"/health", callback_path})
+    else:
+        print("Warning: HTTP transport running without EVE_MCP_AUTH_TOKEN", file=sys.stderr)
+
+    uvicorn.run(app, host=settings.host, port=settings.port,
+                proxy_headers=True, forwarded_allow_ips="*")
 
 
 if __name__ == "__main__":

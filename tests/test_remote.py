@@ -1,0 +1,103 @@
+from __future__ import annotations
+
+import pytest
+from starlette.applications import Starlette
+from starlette.responses import PlainTextResponse
+from starlette.routing import Route
+from starlette.testclient import TestClient
+
+from eve_esi.remote import BearerTokenMiddleware, PendingLogins, RemoteSettings
+
+
+def test_settings_defaults_to_stdio(monkeypatch):
+    for var in ("EVE_MCP_TRANSPORT", "EVE_MCP_HOST", "EVE_MCP_PORT", "EVE_MCP_PATH"):
+        monkeypatch.delenv(var, raising=False)
+    s = RemoteSettings.from_env_and_args([])
+    assert (s.transport, s.host, s.port, s.path) == ("stdio", "127.0.0.1", 8000, "/mcp")
+
+
+def test_settings_env_and_flags(monkeypatch):
+    monkeypatch.setenv("EVE_MCP_TRANSPORT", "http")
+    monkeypatch.setenv("EVE_MCP_HOST", "0.0.0.0")
+    monkeypatch.setenv("EVE_MCP_ALLOWED_HOSTS", "eve.example.com, eve.example.com:443")
+    s = RemoteSettings.from_env_and_args(["--port", "9000"])
+    assert s.transport == "streamable-http" and s.port == 9000 and s.host == "0.0.0.0"
+    assert s.allowed_hosts == ["eve.example.com", "eve.example.com:443"]
+    assert RemoteSettings.from_env_and_args(["--transport", "sse"]).path == "/sse"
+    with pytest.raises(ValueError):
+        RemoteSettings.from_env_and_args(["--transport", "carrier-pigeon"])
+
+
+def test_refuses_public_bind_without_auth():
+    with pytest.raises(ValueError):
+        RemoteSettings(transport="streamable-http", host="0.0.0.0").check_auth_config()
+    RemoteSettings(transport="streamable-http", host="0.0.0.0", auth_token="x").check_auth_config()
+    RemoteSettings(transport="streamable-http", host="0.0.0.0", allow_no_auth=True).check_auth_config()
+    RemoteSettings(transport="streamable-http", host="127.0.0.1").check_auth_config()
+    RemoteSettings(transport="stdio", host="0.0.0.0").check_auth_config()
+
+
+def _app() -> TestClient:
+    async def ok(request):
+        return PlainTextResponse("ok")
+    inner = Starlette(routes=[Route("/mcp", ok, methods=["GET", "POST"]), Route("/callback", ok)])
+    return TestClient(BearerTokenMiddleware(inner, "s3cret", {"/callback"}))
+
+
+def test_bearer_middleware():
+    client = _app()
+    assert client.post("/mcp").status_code == 401
+    assert client.post("/mcp", headers={"Authorization": "Bearer nope"}).status_code == 401
+    r = client.post("/mcp", headers={"Authorization": "Bearer s3cret"})
+    assert r.status_code == 200 and r.text == "ok"
+    assert client.post("/mcp", headers={"Authorization": "bearer s3cret"}).status_code == 200
+    assert client.get("/callback").status_code == 200
+    assert client.post("/mcp").headers["www-authenticate"].startswith("Bearer")
+
+
+class FakeAuth:
+    def authorization_url(self, state):
+        return f"https://login.example/authorize?state={state}", "verifier"
+
+
+def test_pending_logins_single_use_and_expiry(monkeypatch):
+    p = PendingLogins(ttl=600)
+    url = p.start(FakeAuth())
+    state = url.split("state=")[1]
+    assert p.pop(state) == (True, "verifier")
+    assert p.pop(state) == (False, None)
+    assert p.pop(None) == (False, None)
+
+    import eve_esi.remote as remote
+    url = p.start(FakeAuth())
+    now = remote.time.time()
+    monkeypatch.setattr(remote.time, "time", lambda: now + 601)
+    assert p.pop(url.split("state=")[1]) == (False, None)
+
+
+def test_sso_callback_route(tmp_path, monkeypatch):
+    import mcp_server
+    from eve_esi.auth import EVEAuth
+
+    before = list(mcp_server.mcp._custom_starlette_routes)
+    try:
+        mcp_server._register_http_routes("/cb")
+        routes = mcp_server.mcp._custom_starlette_routes[len(before):]
+        client = TestClient(Starlette(routes=routes))
+
+        monkeypatch.setattr(mcp_server, "_get_config", lambda: None)
+        monkeypatch.setattr(EVEAuth, "__init__", lambda self, config: None)
+
+        class Tok:
+            character_id, character_name = 42, "Lorenzo <Alt>"
+        monkeypatch.setattr(EVEAuth, "complete_login", lambda self, code, v: Tok())
+
+        state = mcp_server._pending_logins.start(FakeAuth()).split("state=")[1]
+        assert client.get("/health").json() == {"status": "ok"}
+        assert client.get("/cb?code=c&state=wrong").status_code == 400
+        r = client.get(f"/cb?code=c&state={state}")
+        assert r.status_code == 200 and "Lorenzo &lt;Alt&gt;" in r.text
+        assert client.get(f"/cb?code=c&state={state}").status_code == 400  # single use
+        assert client.get("/cb?error=access_denied").status_code == 400
+    finally:
+        mcp_server.mcp._custom_starlette_routes[:] = before
