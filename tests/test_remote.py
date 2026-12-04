@@ -137,6 +137,25 @@ def test_login_page_requires_key(monkeypatch):
     assert "redirect_uri=https%3A%2F%2Feve.example.com%2Fcallback" in ok.headers["location"]
 
 
+def test_login_key_remembered_for_more_characters(monkeypatch):
+    client = _login_client(monkeypatch, "s3cret")
+    ok = client.post("/login", data={"key": "s3cret"})
+    assert ok.status_code == 303 and "eve_mcp_login" in ok.cookies
+    page = client.get("/login")
+    assert 'name="key"' not in page.text and "Log in with EVE Online" in page.text
+    again = client.post("/login", data={})
+    assert again.status_code == 303
+    assert again.headers["location"].startswith("https://login.eveonline.com/")
+    client.cookies.set("eve_mcp_login", "9999999999.forged", path="/login")
+    assert client.post("/login", data={}).status_code == 401
+
+
+def test_callback_error_offers_retry(monkeypatch):
+    client = _login_client(monkeypatch, "s3cret")
+    page = client.get("/callback?code=abc&state=unknown")
+    assert page.status_code == 400 and 'href="/login"' in page.text and "Try again" in page.text
+
+
 def test_login_page_without_key_redirects(monkeypatch):
     client = _login_client(monkeypatch, None)
     assert client.get("/login").status_code == 303

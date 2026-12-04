@@ -1362,19 +1362,45 @@ def _register_http_routes(callback_path: str, login_key: str | None = None) -> N
                                 status_code=500)
         return RedirectResponse(_pending_logins.start(EVEAuth(config)), status_code=303)
 
+    # After the access key is entered once, a signed cookie lets the same
+    # browser add more characters for a while without typing it again.
+    import hashlib
+    import time as _time
+    remember_cookie, remember_seconds = "eve_mcp_login", 12 * 3600
+
+    def _remember_value(expires: int) -> str:
+        sig = hmac.new(login_key.encode(), f"login:{expires}".encode(), hashlib.sha256).hexdigest()
+        return f"{expires}.{sig}"
+
+    def _remembered(request: Request) -> bool:
+        raw = request.cookies.get(remember_cookie, "")
+        exp, _, _sig = raw.partition(".")
+        if not login_key or not exp.isdigit() or int(exp) < _time.time():
+            return False
+        return hmac.compare_digest(raw, _remember_value(int(exp)))
+
     @mcp.custom_route("/login", methods=["GET", "POST"])
     async def login_page(request: Request) -> HTMLResponse | RedirectResponse:
         if login_key is None:
             return _start_login()
+        remembered = _remembered(request)
         if request.method == "GET":
-            return HTMLResponse(render_login_form())
-        form = parse_qs((await request.body()).decode("utf-8", "replace"))
-        key = form.get("key", [""])[0]
-        if not hmac.compare_digest(key.encode(), login_key.encode()):
-            import anyio
-            await anyio.sleep(1)  # slow down guessing
-            return HTMLResponse(render_login_form("Wrong access key."), status_code=401)
-        return _start_login()
+            return HTMLResponse(render_login_form(remembered=remembered))
+        if not remembered:
+            form = parse_qs((await request.body()).decode("utf-8", "replace"))
+            key = form.get("key", [""])[0]
+            if not hmac.compare_digest(key.encode(), login_key.encode()):
+                import anyio
+                await anyio.sleep(1)  # slow down guessing
+                return HTMLResponse(render_login_form("Wrong access key."), status_code=401)
+        response = _start_login()
+        if isinstance(response, RedirectResponse):
+            response.set_cookie(remember_cookie, _remember_value(int(_time.time()) + remember_seconds),
+                                max_age=remember_seconds, path="/login", httponly=True,
+                                secure=request.url.scheme == "https"
+                                or request.headers.get("x-forwarded-proto") == "https",
+                                samesite="lax")
+        return response
 
     @mcp.custom_route("/health", methods=["GET"])
     async def health(request: Request) -> JSONResponse:
@@ -1398,19 +1424,20 @@ def _register_http_routes(callback_path: str, login_key: str | None = None) -> N
                                     status_code=303)
         if "error" in params:
             msg = params.get("error_description", params["error"])
-            return HTMLResponse(render_error(msg), status_code=400)
+            return HTMLResponse(render_error(msg, retry_url="/login"), status_code=400)
         found, verifier = _pending_logins.pop(params.get("state"))
         if not found or "code" not in params:
-            return HTMLResponse(render_error("Unknown or expired login link."), status_code=400)
+            return HTMLResponse(render_error("Unknown or expired login link.", retry_url="/login"),
+                                status_code=400)
         auth = EVEAuth(_get_config())
         try:
             token = await anyio.to_thread.run_sync(auth.complete_login, params["code"], verifier)
         except Exception as e:  # noqa: BLE001 - shown to the user
-            return HTMLResponse(render_error(str(e)), status_code=400)
+            return HTMLResponse(render_error(str(e), retry_url="/login"), status_code=400)
         _clients.pop(token.character_id, None)
         ident = await anyio.to_thread.run_sync(
             fetch_identity, _get_public_client(), token.character_id, token.character_name)
-        return HTMLResponse(render_success(ident))
+        return HTMLResponse(render_success(ident, add_url="/login", dashboard_url=dash_url))
 
 
 def main():

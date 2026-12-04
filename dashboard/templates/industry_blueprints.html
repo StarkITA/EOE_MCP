@@ -35,7 +35,7 @@
       <td>{% if r.bpos %}{{ r.bpos|length }}{% else %}<span class="muted">—</span>{% endif %}</td>
       <td class="num">{% if r.bpos %}{{ r.bpos[0].me }} / {{ r.bpos[0].te }}{% else %}<span class="muted">—</span>{% endif %}</td>
       <td>{% if r.bpcs %}{{ r.bpcs|length }} · {{ r.bpc_runs }} run · migliore {{ r.bpcs[0].me }}/{{ r.bpcs[0].te }}{% else %}<span class="muted">—</span>{% endif %}</td>
-      <td class="num">{% if a %}{% if r.to_research %}<span class="status-pill warn">ME {{ a.recommended }}</span>{% else %}<span class="status-pill ok">ME {{ a.recommended }} ✓</span>{% endif %}{% else %}<span class="muted">—</span>{% endif %}</td>
+      <td class="num">{% if a %}{% if r.to_research %}<span class="status-pill warn has-tip" data-tip="{{ r.tip }}" tabindex="0">ME {{ a.recommended }}</span>{% else %}<span class="status-pill ok has-tip" data-tip="{{ r.tip }}" tabindex="0">ME {{ a.recommended }} ✓</span>{% endif %}{% else %}<span class="muted">—</span>{% endif %}</td>
       <td class="num">{{ fmt_dur(r.todo_seconds) if r.to_research else '—' }}</td>
       <td class="muted small">{{ r.characters|join(', ') }}</td>
       <td class="num"><a class="btn" href="/industria/blueprint/{{ r.type_id }}?{{ params|urlencode }}">Dettaglio</a></td>

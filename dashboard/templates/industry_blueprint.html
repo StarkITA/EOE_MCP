@@ -30,7 +30,7 @@
 <section class="panel">
   <div class="panel-head"><div><h2>Ricerca ME da {{ a.current_me }} a 10</h2>
     <div class="muted">{{ a.reason }}{% if a.recommended > a.current_me %}: {{ fmt_dur(a.levels[:a.recommended - a.current_me]|sum(attribute='seconds')) }} di ricerca, guadagno netto {{ (a.levels[:a.recommended - a.current_me]|sum(attribute='net'))|isk }} ISK su {{ settings.expected_runs }} run{% endif %}.</div></div>
-    <div class="hero">ME {{ a.recommended }}</div>
+    <div class="hero has-tip" data-tip="{{ next_tip }}" tabindex="0">ME {{ a.recommended }}</div>
   </div>
   {{ research_params(params, facilities, {'me': a.current_me}) }}
   <div class="table-scroll"><table>
