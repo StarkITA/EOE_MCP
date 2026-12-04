@@ -28,6 +28,7 @@ DEFAULT_SCOPES = [
     "esi-universe.read_structures.v1",
     "esi-search.search_structures.v1",
     "esi-corporations.read_structures.v1",
+    "esi-industry.read_character_mining.v1",
 ]
 
 ESI_BASE_URL = "https://esi.evetech.net/latest"

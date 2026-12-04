@@ -462,6 +462,73 @@ Your data folder is untouched. The SDE inside it updates itself (see the [Indust
 
 ---
 
+## Web Dashboard
+
+A separate web app (`dashboard/`, command `eve-dashboard`) shows the combined
+finances and assets of all your linked characters, with a per-character
+breakdown. It runs next to the MCP server, on its **own domain and port**
+(8001), and shares the MCP's `config.yaml` and `tokens.json`: a character
+linked in one shows up in the other, and token refreshes are safe across the
+two processes (file lock on `tokens.json`).
+
+**Pages** (UI in Italian): Panoramica (month income, ISK/hour, ISK/day, best
+activity, donuts by source and by character, daily income, wealth over 90
+days; tabs per activity), Finanze (12-month income vs expenses, per-category
+table, paginated wallet journal with filters), Mercato (sales, buys, fees, top
+items, open orders, recent transactions), Asset (value by character and by
+location, top items, search), Personaggi (linked characters, sync status,
+missing scopes, add/unlink, sync now).
+
+**History.** ESI only returns the last ~30 days of wallet journal and mining
+ledger, so a background job stores everything in SQLite (`data/dashboard.db`)
+and the history grows from the first run. Each dataset has a minimum interval
+(balance 15 min, journal and transactions 30 min, orders 20 min, assets and
+mining 1 h, prices 6 h) and is never fetched again before ESI's `Expires`
+time. Wallet and asset value are snapshotted daily for the wealth chart.
+
+**How income is counted.** Income = positive journal entries plus the mining
+ledger valued at CCP's average price; expenses = negative entries. Escrow,
+contract deposits and their refunds ("Neutro") and transfers between your own
+characters are left out of both. Market income is gross sales (no cost basis).
+Ref types are grouped into activities in `dashboard/categories.py`. Active
+hours = distinct UTC hours with at least one income entry. Asset value uses
+CCP's average price; blueprint copies count as zero.
+
+**Login.** "Accedi con EVE Online" on `/login`. Only characters already in
+`tokens.json` can log in; once logged in, "Aggiungi personaggio" links more.
+A character not yet linked is refused and its token is not stored. If no
+character is linked at all, the first login needs `EVE_DASHBOARD_SETUP_KEY`
+(defaults to `EVE_MCP_LOGIN_KEY`). Sessions are signed cookies (30 days).
+
+### Setup
+
+1. On [developers.eveonline.com](https://developers.eveonline.com/), open your
+   application and **add a second callback URL**:
+   `https://<dashboard-domain>/auth/callback` (keep the MCP one).
+2. Add the scope `esi-industry.read_character_mining.v1` to the application
+   and to `data/config.yaml` (it's in `config.example.yaml`). Characters log in
+   again once to grant it; until then the mining tab stays empty and Personaggi
+   shows the missing scope.
+3. In `.env`: `EVE_DASHBOARD_PUBLIC_URL=https://<dashboard-domain>`.
+4. `docker compose up -d --build` starts both services; point the dashboard
+   domain on your proxy at `http://127.0.0.1:8001/`.
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `EVE_DASHBOARD_PUBLIC_URL` | — | Public URL; callback is `<url>/auth/callback` |
+| `EVE_DASHBOARD_CALLBACK_PATH` | `/auth/callback` | Change if your proxy rewrites paths |
+| `EVE_DASHBOARD_SETUP_KEY` | `EVE_MCP_LOGIN_KEY` | First login when no character is linked |
+| `EVE_DASHBOARD_SECRET` | generated in `data/dashboard_secret` | Session signing key |
+| `EVE_DASHBOARD_DB` | `dashboard.db` | SQLite file (relative to `/data`) |
+| `EVE_DASHBOARD_SYNC_INTERVAL` | `60` | Seconds between sync checks |
+| `EVE_DASHBOARD_SYNC` | `1` | `0` disables the background sync |
+| `EVE_DASHBOARD_HOST` / `_PORT` | `0.0.0.0` / `8001` in Docker | Listen address |
+
+Unlinking a character on Personaggi removes its token from `tokens.json`, so
+it disappears from the MCP too; its history stays in the database.
+
+---
+
 ## Available MCP Tools
 
 ```mermaid
@@ -976,6 +1043,7 @@ eve-esi-tool/
 ├── Dockerfile             # Container image (data in /data)
 ├── docker-compose.yml     # Compose setup (HTTP on 127.0.0.1:8000, ./data volume)
 ├── .env.example           # Settings for remote/HTTP mode
+├── dashboard/             # Web dashboard: SSO login, SQLite history, sync, pages
 ├── tests/                 # pytest suite
 ├── scripts/               # Temporary/ad-hoc scripts (auto-cleaned)
 ├── eve_esi/
@@ -992,6 +1060,7 @@ eve-esi-tool/
 │       ├── fitting_analysis.py # EFT parsing, stats, comparison, skill requirements
 │       ├── fittings.py        # Ship fittings CRUD
 │       ├── hauling.py         # Asset analysis & pickup-run planner
+│       ├── history.py         # Dashboard sync fetches (with ESI Expires)
 │       ├── industry.py        # System cost indices, adjusted prices
 │       ├── market.py          # Orders, prices, blueprints, industry
 │       ├── navigation.py      # Route planning & multi-stop optimization
@@ -1023,6 +1092,7 @@ eve-esi-tool/
 | `esi-universe.read_structures.v1` | Asset locations in player structures, `list_structures` |
 | `esi-search.search_structures.v1` | `list_structures` (find structures you can dock at) |
 | `esi-corporations.read_structures.v1` | `list_structures` (corporation structures and services; Station Manager role) |
+| `esi-industry.read_character_mining.v1` | Web dashboard: mining income (personal mining ledger) |
 
 > **Note:** Fitting analysis tools (`get_ship_fit_stats`, `compare_ship_fits`, `get_fit_required_skills`) universe/navigation tools (`plan_route`, `lookup_item_type`, etc.) and industry calculation tools use **public ESI endpoints** and don't require any scopes.
 

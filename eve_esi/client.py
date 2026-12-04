@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import time
-from typing import Any, Optional
+from typing import Any, Mapping, Optional
 
 import requests
 
@@ -122,6 +122,34 @@ class ESIClient:
             params["page"] += 1
 
         return all_items
+
+    def get_with_headers(
+        self, path: str, authenticated: bool = True, params: dict | None = None
+    ) -> tuple[Any, Mapping[str, str]]:
+        """GET request returning (json, response headers), e.g. to read ``Expires``."""
+        resp = self._request("GET", path, authenticated, params)
+        return (None if resp.status_code == 204 else resp.json()), resp.headers
+
+    def get_paginated_with_headers(
+        self, path: str, authenticated: bool = True, params: dict | None = None
+    ) -> tuple[list, Mapping[str, str]]:
+        """Like ``get_paginated`` but also returns the first page's headers."""
+        params = dict(params or {})
+        params["page"] = 1
+        all_items: list = []
+        first_headers: Mapping[str, str] = {}
+        while True:
+            resp = self._request("GET", path, authenticated, params)
+            if params["page"] == 1:
+                first_headers = resp.headers
+            items = resp.json()
+            if not items:
+                break
+            all_items.extend(items)
+            if params["page"] >= int(resp.headers.get("X-Pages", "1")):
+                break
+            params["page"] += 1
+        return all_items, first_headers
 
     def post(self, path: str, json_data: Any = None, authenticated: bool = True) -> Any:
         """POST request, returns JSON response."""

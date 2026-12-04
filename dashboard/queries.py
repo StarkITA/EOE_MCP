@@ -1,0 +1,453 @@
+"""Read-side aggregations for the dashboard pages.
+
+Definitions (see README "Dashboard"):
+- Income = positive journal entries, plus the mining ledger valued at CCP's
+  average price. Expenses = negative journal entries.
+- Left out of both: "Neutro" ref types (escrow, deposits and their refunds)
+  and transfers where both parties are your own linked characters.
+- Market income is gross sales (no cost basis): see the Mercato page for buys.
+"""
+
+from __future__ import annotations
+
+from collections import defaultdict
+from dataclasses import dataclass, field
+from datetime import date, datetime, timedelta, timezone
+from typing import Optional
+
+from dashboard.categories import CATEGORIES
+from dashboard.db import Database
+
+OWN = "(SELECT character_id FROM characters)"
+COUNTED = (f"j.category != 'Neutro' AND NOT (COALESCE(j.first_party_id, 0) IN {OWN} "
+           f"AND COALESCE(j.second_party_id, 0) IN {OWN}) AND j.character_id IN {OWN}")
+MINING_VALUE = "m.quantity * COALESCE(p.average_price, p.adjusted_price, 0)"
+
+MONTHS_IT = ["gennaio", "febbraio", "marzo", "aprile", "maggio", "giugno", "luglio",
+             "agosto", "settembre", "ottobre", "novembre", "dicembre"]
+
+
+def month_label(ym: str) -> str:
+    y, m = ym.split("-")
+    return f"{MONTHS_IT[int(m) - 1]} {y}"
+
+
+def current_month() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m")
+
+
+def month_bounds(ym: str) -> tuple[str, str]:
+    y, m = (int(x) for x in ym.split("-"))
+    start = date(y, m, 1)
+    end = date(y + (m == 12), m % 12 + 1, 1)
+    return start.isoformat(), end.isoformat()
+
+
+def shift_month(ym: str, delta: int) -> str:
+    y, m = (int(x) for x in ym.split("-"))
+    idx = y * 12 + (m - 1) + delta
+    return f"{idx // 12:04d}-{idx % 12 + 1:02d}"
+
+
+def valid_month(value: Optional[str]) -> str:
+    try:
+        if value:
+            month_bounds(value)
+            return value
+    except (ValueError, IndexError):
+        pass
+    return current_month()
+
+
+def available_months(db: Database) -> list[str]:
+    rows = db.query("SELECT DISTINCT substr(date, 1, 7) AS ym FROM journal "
+                    "UNION SELECT DISTINCT substr(date, 1, 7) FROM mining ORDER BY ym DESC")
+    months = [r["ym"] for r in rows]
+    cur = current_month()
+    if cur not in months:
+        months.insert(0, cur)
+    return months
+
+
+@dataclass
+class Slice:
+    key: str
+    label: str
+    value: float
+    color: str = ""
+    extra: dict = field(default_factory=dict)
+
+
+@dataclass
+class ActivityStats:
+    category: str
+    total: float = 0.0
+    hours: int = 0
+    days: int = 0
+
+    @property
+    def per_hour(self) -> Optional[float]:
+        return self.total / self.hours if self.hours else None
+
+    @property
+    def per_day(self) -> Optional[float]:
+        return self.total / self.days if self.days else None
+
+
+OTHER_COLOR = "#6b7785"
+
+
+def character_colors(chars: list[dict]) -> dict[int, str]:
+    """Fixed color per character (name order); past 7 characters they share gray.
+
+    Colors follow the character, never its rank, so they stay the same across
+    months and tabs.
+    """
+    from dashboard.categories import SERIES_COLORS
+    return {c["character_id"]: (SERIES_COLORS[i] if i < 7 else OTHER_COLOR)
+            for i, c in enumerate(chars)}
+
+
+def characters(db: Database) -> list[dict]:
+    rows = db.query(
+        """SELECT c.character_id, c.name, c.corporation_id, c.alliance_id,
+                  corp.name AS corporation_name, ally.name AS alliance_name
+           FROM characters c
+           LEFT JOIN names corp ON corp.id = c.corporation_id
+           LEFT JOIN names ally ON ally.id = c.alliance_id
+           ORDER BY c.name COLLATE NOCASE""")
+    return [dict(r) for r in rows]
+
+
+def income_rows(db: Database, ym: str, category: Optional[str] = None,
+                character_id: Optional[int] = None) -> list[dict]:
+    """Every income entry of the month: journal (+) and valued mining."""
+    start, end = month_bounds(ym)
+    sql = f"""
+        SELECT j.character_id, j.category, j.date, j.amount, 1 AS timed
+        FROM journal j
+        WHERE j.date >= :start AND j.date < :end AND j.amount > 0 AND {COUNTED}
+        UNION ALL
+        SELECT m.character_id, 'Mining', m.date, {MINING_VALUE}, 0
+        FROM mining m LEFT JOIN prices p ON p.type_id = m.type_id
+        WHERE m.date >= :start AND m.date < :end AND m.character_id IN {OWN}
+    """
+    rows = [dict(r) for r in db.query(sql, {"start": start, "end": end})]
+    if category:
+        rows = [r for r in rows if r["category"] == category]
+    if character_id:
+        rows = [r for r in rows if r["character_id"] == character_id]
+    return rows
+
+
+def expense_total(db: Database, ym: str, category: Optional[str] = None,
+                  character_id: Optional[int] = None) -> float:
+    start, end = month_bounds(ym)
+    sql = (f"SELECT SUM(-j.amount) FROM journal j WHERE j.date >= ? AND j.date < ? "
+           f"AND j.amount < 0 AND {COUNTED}")
+    params: list = [start, end]
+    if category:
+        sql += " AND j.category = ?"
+        params.append(category)
+    if character_id:
+        sql += " AND j.character_id = ?"
+        params.append(character_id)
+    return float(db.scalar(sql, tuple(params), default=0.0))
+
+
+def activity_stats(rows: list[dict]) -> ActivityStats:
+    s = ActivityStats(category=rows[0]["category"] if rows else "")
+    s.total = sum(r["amount"] for r in rows)
+    # Active hours only exist for timestamped entries; mining is per day.
+    s.hours = len({r["date"][:13] for r in rows if r["timed"]})
+    s.days = len({r["date"][:10] for r in rows if r["amount"] > 0})
+    return s
+
+
+def overview(db: Database, ym: str, category: Optional[str] = None) -> dict:
+    from dashboard.categories import color_for
+    from dashboard.charts import isk
+
+    rows = income_rows(db, ym, category)
+    chars = characters(db)
+    names = {c["character_id"]: c["name"] for c in chars}
+    color_by_char = character_colors(chars)
+
+    total = activity_stats(rows)
+    by_cat: dict[str, list[dict]] = defaultdict(list)
+    by_char: dict[int, float] = defaultdict(float)
+    by_day: dict[str, dict[str, float]] = defaultdict(lambda: defaultdict(float))
+    for r in rows:
+        by_cat[r["category"]].append(r)
+        by_char[r["character_id"]] += r["amount"]
+        by_day[r["date"][:10]][r["category"]] += r["amount"]
+
+    stats = {c: activity_stats(rs) for c, rs in by_cat.items()}
+    for c, s in stats.items():
+        s.category = c
+    source_slices = [Slice(c, c, stats[c].total, color_for(c))
+                     for c in CATEGORIES if c in stats and stats[c].total > 0]
+    char_rows = sorted(
+        (Slice(str(cid), names.get(cid, f"#{cid}"), v, color_by_char.get(cid, OTHER_COLOR))
+         for cid, v in by_char.items() if v > 0),
+        key=lambda s: -s.value)
+    # Characters beyond the 7 colored slots share one gray "Altri" slice.
+    char_slices = [s for s in char_rows if s.color != OTHER_COLOR]
+    others = [s for s in char_rows if s.color == OTHER_COLOR]
+    if others:
+        char_slices.append(Slice("others", f"Altri ({len(others)})",
+                                 sum(s.value for s in others), OTHER_COLOR))
+
+    with_hours = [s for s in stats.values() if s.per_hour]
+    with_days = [s for s in stats.values() if s.per_day]
+    start, end = month_bounds(ym)
+    d0, d1 = date.fromisoformat(start), date.fromisoformat(end)
+    today = datetime.now(timezone.utc).date()
+    days = []
+    d = d0
+    while d < d1 and d <= today:
+        key = d.isoformat()
+        parts = by_day[key]
+        total_day = sum(parts.values())
+        tip = f"{d.day} {MONTHS_IT[d.month - 1]}: {isk(total_day)} ISK"
+        for c in CATEGORIES:
+            if parts.get(c):
+                tip += f"\n{c}: {isk(parts[c])}"
+        days.append({"date": key, "label": str(d.day), "total": total_day,
+                     "parts": dict(parts), "tip": tip})
+        d += timedelta(days=1)
+
+    return {
+        "total": total,
+        "expenses": expense_total(db, ym, category),
+        "stats": stats,
+        "best_hour": max(with_hours, key=lambda s: s.per_hour) if with_hours else None,
+        "best_day": max(with_days, key=lambda s: s.per_day) if with_days else None,
+        "by_source": source_slices,
+        "by_character": char_slices,
+        "by_character_all": char_rows,
+        "days": days,
+        "char_colors": color_by_char,
+    }
+
+
+def monthly_series(db: Database, months: int = 12, end_month: Optional[str] = None,
+                   character_id: Optional[int] = None) -> list[dict]:
+    end_month = end_month or current_month()
+    out = []
+    for i in range(months - 1, -1, -1):
+        ym = shift_month(end_month, -i)
+        income = sum(r["amount"] for r in income_rows(db, ym, character_id=character_id))
+        out.append({"month": ym, "label": month_label(ym)[:3] + " " + ym[2:4],
+                    "income": income, "expenses": expense_total(db, ym, character_id=character_id)})
+    return out
+
+
+def category_table(db: Database, ym: str, character_id: Optional[int] = None) -> list[dict]:
+    start, end = month_bounds(ym)
+    sql = f"""SELECT j.category,
+                     SUM(CASE WHEN j.amount > 0 THEN j.amount ELSE 0 END) AS income,
+                     SUM(CASE WHEN j.amount < 0 THEN -j.amount ELSE 0 END) AS expenses,
+                     COUNT(*) AS n
+              FROM journal j WHERE j.date >= ? AND j.date < ? AND {COUNTED}"""
+    params: list = [start, end]
+    if character_id:
+        sql += " AND j.character_id = ?"
+        params.append(character_id)
+    sql += " GROUP BY j.category"
+    rows = {r["category"]: dict(r) for r in db.query(sql, tuple(params))}
+    mining = sum(r["amount"] for r in income_rows(db, ym, "Mining", character_id))
+    if mining:
+        rows["Mining"] = {"category": "Mining", "income": mining, "expenses": 0.0, "n": 0}
+    return [dict(rows[c], net=rows[c]["income"] - rows[c]["expenses"])
+            for c in CATEGORIES if c in rows]
+
+
+def journal_page(db: Database, ym: str, character_id: Optional[int] = None,
+                 category: Optional[str] = None, page: int = 1,
+                 per_page: int = 100) -> tuple[list[dict], int]:
+    start, end = month_bounds(ym)
+    where = [f"j.date >= ? AND j.date < ? AND j.character_id IN {OWN}"]
+    params: list = [start, end]
+    if character_id:
+        where.append("j.character_id = ?")
+        params.append(character_id)
+    if category:
+        where.append("j.category = ?")
+        params.append(category)
+    cond = " AND ".join(where)
+    total = int(db.scalar(f"SELECT COUNT(*) FROM journal j WHERE {cond}", tuple(params), 0))
+    rows = db.query(
+        f"""SELECT j.*, c.name AS character_name,
+                   (COALESCE(j.first_party_id, 0) IN {OWN}
+                    AND COALESCE(j.second_party_id, 0) IN {OWN}) AS internal
+            FROM journal j JOIN characters c ON c.character_id = j.character_id
+            WHERE {cond} ORDER BY j.date DESC, j.id DESC LIMIT ? OFFSET ?""",
+        tuple(params) + (per_page, (page - 1) * per_page))
+    return [dict(r) for r in rows], total
+
+
+# ── wealth ──────────────────────────────────────────────────────
+
+def wealth_now(db: Database) -> dict[int, dict]:
+    """Latest wallet and asset value per character."""
+    out: dict[int, dict] = {}
+    for c in characters(db):
+        cid = c["character_id"]
+        wallet = db.scalar("SELECT wallet FROM snapshots WHERE character_id=? AND wallet "
+                           "IS NOT NULL ORDER BY date DESC LIMIT 1", (cid,), 0.0)
+        assets = db.scalar("SELECT assets_value FROM snapshots WHERE character_id=? AND "
+                           "assets_value IS NOT NULL ORDER BY date DESC LIMIT 1", (cid,), 0.0)
+        out[cid] = {"wallet": wallet, "assets": assets}
+    return out
+
+
+def wealth_series(db: Database, days: int = 90) -> list[dict]:
+    """Daily totals (wallet, assets) over all characters, last known value carried forward."""
+    since = (datetime.now(timezone.utc).date() - timedelta(days=days)).isoformat()
+    rows = db.query(f"SELECT * FROM snapshots WHERE character_id IN {OWN} ORDER BY date")
+    if not rows:
+        return []
+    by_date: dict[str, list] = defaultdict(list)
+    for r in rows:
+        by_date[r["date"]].append(r)
+    last_wallet: dict[int, float] = {}
+    last_assets: dict[int, float] = {}
+    out = []
+    d = date.fromisoformat(rows[0]["date"])
+    today = datetime.now(timezone.utc).date()
+    while d <= today:
+        key = d.isoformat()
+        for r in by_date.get(key, []):
+            if r["wallet"] is not None:
+                last_wallet[r["character_id"]] = r["wallet"]
+            if r["assets_value"] is not None:
+                last_assets[r["character_id"]] = r["assets_value"]
+        if key >= since:
+            w, a = sum(last_wallet.values()), sum(last_assets.values())
+            out.append({"date": key, "wallet": w, "assets": a, "total": w + a})
+        d += timedelta(days=1)
+    return out
+
+
+# ── market ──────────────────────────────────────────────────────
+
+def market_summary(db: Database, ym: str, character_id: Optional[int] = None) -> dict:
+    start, end = month_bounds(ym)
+    where = f"t.date >= ? AND t.date < ? AND t.character_id IN {OWN}"
+    params: list = [start, end]
+    if character_id:
+        where += " AND t.character_id = ?"
+        params.append(character_id)
+    tot = db.one(f"""SELECT
+            SUM(CASE WHEN t.is_buy = 0 THEN t.quantity * t.unit_price ELSE 0 END) AS sold,
+            SUM(CASE WHEN t.is_buy = 1 THEN t.quantity * t.unit_price ELSE 0 END) AS bought,
+            COUNT(*) AS n FROM transactions t WHERE {where}""", tuple(params))
+    fees = expense_total(db, ym, "Mercato", character_id)
+
+    def top(is_buy: int) -> list[dict]:
+        return [dict(r) for r in db.query(
+            f"""SELECT t.type_id, COALESCE(n.name, '#' || t.type_id) AS name,
+                       SUM(t.quantity) AS qty, SUM(t.quantity * t.unit_price) AS value,
+                       SUM(t.quantity * t.unit_price) / SUM(t.quantity) AS avg_price
+                FROM transactions t LEFT JOIN names n ON n.id = t.type_id
+                WHERE {where} AND t.is_buy = ? GROUP BY t.type_id
+                ORDER BY value DESC LIMIT 15""", tuple(params) + (is_buy,))]
+
+    recent = [dict(r) for r in db.query(
+        f"""SELECT t.*, COALESCE(n.name, '#' || t.type_id) AS type_name,
+                   COALESCE(l.name, '#' || t.location_id) AS location_name,
+                   c.name AS character_name
+            FROM transactions t
+            LEFT JOIN names n ON n.id = t.type_id
+            LEFT JOIN names l ON l.id = t.location_id
+            JOIN characters c ON c.character_id = t.character_id
+            WHERE {where} ORDER BY t.date DESC LIMIT 200""", tuple(params))]
+    return {"sold": tot["sold"] or 0.0, "bought": tot["bought"] or 0.0, "n": tot["n"] or 0,
+            "fees": fees, "top_sold": top(0), "top_bought": top(1), "recent": recent}
+
+
+def open_orders(db: Database, character_id: Optional[int] = None) -> list[dict]:
+    sql = f"""SELECT o.*, COALESCE(n.name, '#' || o.type_id) AS type_name,
+                     COALESCE(l.name, '#' || o.location_id) AS location_name,
+                     c.name AS character_name
+              FROM orders o LEFT JOIN names n ON n.id = o.type_id
+              LEFT JOIN names l ON l.id = o.location_id
+              JOIN characters c ON c.character_id = o.character_id
+              WHERE o.character_id IN {OWN}"""
+    params: tuple = ()
+    if character_id:
+        sql += " AND o.character_id = ?"
+        params = (character_id,)
+    return [dict(r) for r in db.query(sql + " ORDER BY o.is_buy_order, type_name", params)]
+
+
+# ── assets ──────────────────────────────────────────────────────
+
+def asset_view(db: Database, character_id: Optional[int] = None,
+               search: Optional[str] = None) -> dict:
+    rows = [dict(r) for r in db.query(
+        f"""SELECT a.*, COALESCE(n.name, '#' || a.type_id) AS type_name,
+                   CASE WHEN a.is_blueprint_copy = 1 THEN 0
+                        ELSE COALESCE(p.average_price, p.adjusted_price, 0) END AS price
+            FROM assets a LEFT JOIN names n ON n.id = a.type_id
+            LEFT JOIN prices p ON p.type_id = a.type_id
+            WHERE a.character_id IN {OWN}""")]
+    parent = {r["item_id"]: r["location_id"] for r in rows}
+
+    def root(loc: int) -> int:
+        seen = 0
+        while loc in parent and seen < 20:
+            loc = parent[loc]
+            seen += 1
+        return loc
+
+    loc_ids = {root(r["location_id"]) for r in rows}
+    loc_names = {}
+    if loc_ids:
+        marks = ",".join("?" * len(loc_ids))
+        loc_names = {r["id"]: r["name"] for r in db.query(
+            f"SELECT id, name FROM names WHERE id IN ({marks})", tuple(loc_ids))}
+
+    by_char: dict[int, float] = defaultdict(float)
+    by_loc: dict[int, float] = defaultdict(float)
+    items: dict[int, dict] = {}
+    for r in rows:
+        if character_id and r["character_id"] != character_id:
+            continue
+        value = r["quantity"] * r["price"]
+        r["value"] = value
+        r["root_location"] = root(r["location_id"])
+        by_char[r["character_id"]] += value
+        by_loc[r["root_location"]] += value
+        it = items.setdefault(r["type_id"], {"type_id": r["type_id"], "name": r["type_name"],
+                                             "qty": 0, "value": 0.0, "price": r["price"]})
+        it["qty"] += r["quantity"]
+        it["value"] += value
+
+    names = {c["character_id"]: c["name"] for c in characters(db)}
+    found = []
+    if search:
+        needle = search.lower()
+        found = sorted(
+            ({**r, "character_name": names.get(r["character_id"], ""),
+              "location_name": loc_names.get(r["root_location"], f"#{r['root_location']}")}
+             for r in rows if "value" in r and needle in r["type_name"].lower()),
+            key=lambda r: -r["value"])[:300]
+    return {
+        "total": sum(by_char.values()),
+        "by_character": sorted(({"character_id": c, "name": names.get(c, f"#{c}"), "value": v}
+                                for c, v in by_char.items()), key=lambda x: -x["value"]),
+        "by_location": sorted(({"location_id": l, "name": loc_names.get(l, f"#{l}"), "value": v}
+                               for l, v in by_loc.items()), key=lambda x: -x["value"])[:30],
+        "top_items": sorted(items.values(), key=lambda x: -x["value"])[:50],
+        "search": found,
+        "count": sum(1 for r in rows if "value" in r),
+    }
+
+
+def sync_status(db: Database) -> dict[int, dict[str, dict]]:
+    out: dict[int, dict[str, dict]] = defaultdict(dict)
+    for r in db.query("SELECT * FROM sync_state"):
+        out[r["character_id"]][r["dataset"]] = dict(r)
+    return out

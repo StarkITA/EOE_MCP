@@ -19,3 +19,24 @@ services:
       # If the proxy runs in another container, put both on one Docker network
       # and remove this mapping.
       - "127.0.0.1:8000:8000"
+
+  # Web dashboard on its own domain: the proxy forwards
+  # https://<dashboard-domain>/ to http://127.0.0.1:8001/.
+  # Same image and same ./data as eve-mcp, so both share config.yaml and
+  # tokens.json (characters linked in one appear in the other). Its history
+  # database is ./data/dashboard.db. Keep PUID/PGID the same for both services.
+  eve-dashboard:
+    build: .
+    image: eoe-mcp
+    restart: unless-stopped
+    env_file: .env
+    command: ["eve-dashboard"]
+    volumes:
+      - ./data:/data
+    ports:
+      - "127.0.0.1:8001:8001"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8001/health', timeout=4)"]
+      interval: 30s
+      timeout: 5s
+      start_period: 10s

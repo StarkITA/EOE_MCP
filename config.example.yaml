@@ -29,6 +29,8 @@ eve_sso:
     # corporation's structures with their services (needs the Station Manager role).
     - "esi-search.search_structures.v1"
     - "esi-corporations.read_structures.v1"
+    # Used by the web dashboard for mining income (personal mining ledger).
+    - "esi-industry.read_character_mining.v1"
 
 # Where to store authentication tokens (encrypted)
 token_storage:

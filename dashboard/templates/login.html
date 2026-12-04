@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html lang="it"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Accesso · EVE Dashboard</title><link rel="stylesheet" href="/static/style.css"></head>
+<body class="login-body">
+<div class="login">
+  <div class="bar">Capsuleer Ledger · accesso</div>
+  <div class="content">
+    <h1>Dashboard dei tuoi personaggi</h1>
+    {% if setup %}
+      <p>Nessun personaggio è ancora collegato. Inserisci la chiave di setup per collegare il primo; gli altri si aggiungono poi dalla pagina Personaggi.</p>
+    {% else %}
+      <p>Accedi con uno dei personaggi già collegati (qui o nel server MCP): vedrai i dati di tutti insieme.</p>
+    {% endif %}
+    {% if error %}<div class="notice err">{{ error }}</div>{% endif %}
+    <form method="post" action="/login">
+      {% if setup %}<input type="password" name="key" placeholder="Chiave di setup" autocomplete="current-password" required>{% endif %}
+      <button class="sso" type="submit">Accedi con EVE Online</button>
+    </form>
+    <p class="small">Callback SSO di questa dashboard: <code>{{ callback_url }}</code></p>
+  </div>
+</div>
+</body></html>

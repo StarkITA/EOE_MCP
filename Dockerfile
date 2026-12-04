@@ -13,11 +13,14 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     EVE_MCP_TRANSPORT=streamable-http \
     EVE_MCP_HOST=0.0.0.0 \
     EVE_MCP_PORT=8000 \
-    EVE_CALLBACK_BIND_HOST=0.0.0.0
+    EVE_CALLBACK_BIND_HOST=0.0.0.0 \
+    EVE_DASHBOARD_HOST=0.0.0.0 \
+    EVE_DASHBOARD_PORT=8001
 
 WORKDIR /app
 COPY pyproject.toml README.md LICENSE ./
 COPY eve_esi ./eve_esi
+COPY dashboard ./dashboard
 COPY cli.py mcp_server.py ./
 RUN pip install --no-cache-dir .
 
@@ -31,8 +34,9 @@ WORKDIR /data
 VOLUME ["/data"]
 
 # 8000: MCP over HTTP (plus /health and the SSO callback)
+# 8001: web dashboard (`eve-dashboard`, see docker-compose.yml)
 # 8182: only for `eve-esi login` with a local callback server
-EXPOSE 8000 8182
+EXPOSE 8000 8001 8182
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s \
     CMD python -c "import os,urllib.request; urllib.request.urlopen(f'http://127.0.0.1:{os.environ.get(\"EVE_MCP_PORT\",\"8000\")}/health', timeout=4)" || exit 1
