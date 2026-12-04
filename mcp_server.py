@@ -9,14 +9,19 @@ from __future__ import annotations
 
 import json
 import sys
+import time
 from typing import Any
 
 from mcp.server.fastmcp import FastMCP
 
 from eve_esi.config import AppConfig
-from eve_esi.client import ESIClient
+from eve_esi.client import ESIClient, ESIError
 from eve_esi.endpoints import characters, skills, assets, wallet, fittings, market, universe
-from eve_esi.endpoints import navigation, hauling, fitting_analysis
+from eve_esi.endpoints import navigation, hauling, fitting_analysis, industry
+from eve_esi.endpoints import skills as skills_mod
+from eve_esi import industry_calc
+from eve_esi.facilities import FacilityProfile, FacilityStore, RigProfile
+from eve_esi.sde import SDE, SDEManager
 
 # Initialize MCP server
 mcp = FastMCP(
@@ -771,6 +776,327 @@ def compare_wallets() -> str:
             entry["error"] = str(e)
         results.append(entry)
     return json.dumps({"characters": results, "total_isk": total}, indent=2)
+
+
+# ──────────────────────────────────────────────
+# Industry Calculation Tools
+# ──────────────────────────────────────────────
+
+_sde_manager: SDEManager | None = None
+_facility_store: FacilityStore | None = None
+_public_cache: dict[str, tuple[float, Any]] = {}
+_PUBLIC_CACHE_TTL = 3600
+
+
+def _get_sde() -> SDE:
+    global _sde_manager
+    if _sde_manager is None:
+        _sde_manager = SDEManager()
+    return _sde_manager.get()
+
+
+def _get_facility_store() -> FacilityStore:
+    global _facility_store
+    if _facility_store is None:
+        _facility_store = FacilityStore()
+    return _facility_store
+
+
+def _get_public_client() -> ESIClient:
+    """Client for public endpoints; works even with no logged-in character."""
+    try:
+        return _get_client()
+    except RuntimeError:
+        return ESIClient(_get_config())
+
+
+def _cached(key: str, loader: Any) -> Any:
+    """Cache large public ESI responses (cost indices, adjusted prices) for an hour."""
+    now = time.time()
+    hit = _public_cache.get(key)
+    if hit and now - hit[0] < _PUBLIC_CACHE_TTL:
+        return hit[1]
+    value = loader()
+    _public_cache[key] = (now, value)
+    return value
+
+
+def _resolve_item(sde: SDE, item: str) -> int:
+    item = item.strip()
+    if item.isdigit():
+        return int(item)
+    type_id = sde.find_type_id(item)
+    if type_id is None:
+        matches = sde.search_types(item, limit=10)
+        raise ValueError(f"Item '{item}' not found. Similar: {matches}")
+    return type_id
+
+
+def _resolve_system(client: ESIClient, system: str) -> dict[str, Any]:
+    system = system.strip()
+    if system.isdigit():
+        system_id = int(system)
+    else:
+        found = universe.resolve_ids(client, [system]).get("systems", [])
+        if not found:
+            raise ValueError(f"Solar system '{system}' not found")
+        system_id = found[0]["id"]
+    info = universe.get_system_info(client, system_id)
+    return {"id": system_id, "name": info.get("name"), "security_status": info.get("security_status", 0.0)}
+
+
+def _best_prices(client: ESIClient, type_ids: list[int], region_id: int, side: str) -> dict[int, float]:
+    """Best regional price per type: lowest sell or highest buy."""
+    prices: dict[int, float] = {}
+    for tid in type_ids:
+        orders = market.get_market_orders_region(client, region_id, tid, order_type=side)
+        values = [o["price"] for o in orders]
+        if values:
+            prices[tid] = min(values) if side == "sell" else max(values)
+    return prices
+
+
+@mcp.tool()
+def sde_status() -> str:
+    """Show the local Static Data Export (SDE) cache status: release, download time, location."""
+    global _sde_manager
+    if _sde_manager is None:
+        _sde_manager = SDEManager()
+    return json.dumps(_sde_manager.status(), indent=2)
+
+
+@mcp.tool()
+def sde_update(force: bool = False) -> str:
+    """Download CCP's Static Data Export if missing or a newer release exists.
+
+    The SDE is also checked automatically once a day when industry tools run.
+
+    Args:
+        force: Re-download even if the cached release is current.
+    """
+    global _sde_manager
+    if _sde_manager is None:
+        _sde_manager = SDEManager()
+    return json.dumps(_sde_manager.update(force=force), indent=2)
+
+
+@mcp.tool()
+def find_blueprint(name: str) -> str:
+    """Find the blueprint for an item (or the item a blueprint makes) in the SDE.
+
+    Returns base materials, products and time for manufacturing/reactions.
+
+    Args:
+        name: Item or blueprint name (exact, case-insensitive) or type ID.
+    """
+    sde = _get_sde()
+    try:
+        type_id = _resolve_item(sde, name)
+    except ValueError as e:
+        return json.dumps({"error": str(e)})
+    bp = sde.get_blueprint(type_id)
+    if bp is None:
+        return json.dumps({"error": f"No blueprint produces '{sde.type_name(type_id)}'"})
+    acts = {}
+    for activity, data in bp["activities"].items():
+        acts[activity] = {
+            "time_seconds": data.get("time"),
+            "materials": [{"type_id": m["typeID"], "name": sde.type_name(m["typeID"]),
+                           "quantity": m["quantity"]} for m in data.get("materials", [])],
+            "products": [{"type_id": p["typeID"], "name": sde.type_name(p["typeID"]),
+                          "quantity": p["quantity"]} for p in data.get("products", [])],
+        }
+    return json.dumps({
+        "blueprint_type_id": bp["blueprint_type_id"],
+        "blueprint_name": sde.type_name(bp["blueprint_type_id"]),
+        "product_type_id": bp["product_type_id"],
+        "product_name": sde.type_name(bp["product_type_id"]) if bp["product_type_id"] else None,
+        "activities": acts,
+    }, indent=2)
+
+
+@mcp.tool()
+def save_industry_facility(
+    name: str,
+    solar_system: str,
+    structure_type: str = "npc_station",
+    tax_rate: float = 0.25,
+    rigs: list[str] | None = None,
+    structure_id: int | None = None,
+    notes: str | None = None,
+) -> str:
+    """Save (or replace) an industry facility profile used by calculate_industry_job.
+
+    ESI does not expose structure rigs or industry tax, so they are stored here.
+
+    Args:
+        name: Profile name, e.g. "Home Raitaru".
+        solar_system: Solar system name or ID (security status is looked up via ESI).
+        structure_type: npc_station, raitaru, azbel, sotiyo, astrahus, fortizar,
+            keepstar, athanor or tatara.
+        tax_rate: Facility industry tax in percent (NPC stations: 0.25).
+        rigs: Full rig names, e.g.
+            "Standup M-Set Basic Medium Ship Manufacturing Material Efficiency II".
+            Bonuses and security multipliers are read from the SDE.
+        structure_id: Optional player structure ID, for reference.
+        notes: Free text.
+    """
+    sde = _get_sde()
+    client = _get_public_client()
+    try:
+        system = _resolve_system(client, solar_system)
+        rig_profiles = []
+        for rig_name in rigs or []:
+            rig_id = sde.find_type_id(rig_name)
+            activity = "reaction" if "reactor" in rig_name.lower() else "manufacturing"
+            rig_profiles.append(RigProfile(name=sde.type_name(rig_id) if rig_id else rig_name,
+                                           type_id=rig_id, activity=activity))
+        profile = FacilityProfile(
+            name=name, structure_type=structure_type.strip().lower(),
+            solar_system_id=system["id"], solar_system_name=system["name"],
+            security_status=system["security_status"], tax_rate=tax_rate,
+            rigs=rig_profiles, structure_id=structure_id, notes=notes,
+        )
+        _get_facility_store().save(profile)
+    except (ValueError, ESIError) as e:
+        return json.dumps({"error": str(e)})
+    out = profile.model_dump()
+    out["security_class"] = profile.security_class
+    unknown = [r.name for r in profile.rigs if r.type_id is None]
+    if unknown:
+        out["warning"] = f"Rigs not found in SDE (bonuses guessed from name): {unknown}"
+    return json.dumps(out, indent=2)
+
+
+@mcp.tool()
+def list_industry_facilities() -> str:
+    """List saved industry facility profiles."""
+    out = []
+    for p in _get_facility_store().list():
+        d = p.model_dump()
+        d["security_class"] = p.security_class
+        out.append(d)
+    return json.dumps(out, indent=2)
+
+
+@mcp.tool()
+def delete_industry_facility(name: str) -> str:
+    """Delete a saved industry facility profile by name."""
+    return json.dumps({"deleted": _get_facility_store().delete(name)})
+
+
+@mcp.tool()
+def get_system_cost_index(solar_system: str) -> str:
+    """Get the industry cost indices of a solar system (manufacturing, reaction, invention...).
+
+    Args:
+        solar_system: Solar system name or ID.
+    """
+    client = _get_public_client()
+    try:
+        system = _resolve_system(client, solar_system)
+    except (ValueError, ESIError) as e:
+        return json.dumps({"error": str(e)})
+    systems = _cached("industry_systems", lambda: industry.get_industry_systems(client))
+    indices = next((
+        {ci["activity"]: ci["cost_index"] for ci in s.get("cost_indices", [])}
+        for s in systems if s.get("solar_system_id") == system["id"]
+    ), {})
+    return json.dumps({"solar_system": system, "cost_indices": indices}, indent=2)
+
+
+@mcp.tool()
+def calculate_industry_job(
+    item: str,
+    runs: int = 1,
+    me: int = 0,
+    te: int = 0,
+    facility: str | None = None,
+    character_id: int | None = None,
+    use_character_skills: bool = True,
+    alpha_clone: bool = False,
+    include_job_cost: bool = True,
+    price_source: str = "none",
+    region_id: int = 10000002,
+) -> str:
+    """Calculate materials, time, job installation cost and optional profit of a
+    manufacturing or reaction job.
+
+    Applies blueprint ME/TE, structure hull bonuses, rigs (with high/low/null-sec
+    multiplier), Industry/Advanced Industry/Reactions skills, system cost index,
+    facility tax, SCC surcharge (4%) and optional alpha clone tax (0.25%).
+
+    Args:
+        item: Product or blueprint name (or type ID), e.g. "Rifter".
+        runs: Number of runs.
+        me: Blueprint material efficiency (0-10).
+        te: Blueprint time efficiency (0-20).
+        facility: Saved facility profile name (see save_industry_facility).
+            Without it, an NPC station with no bonuses and 0.25% tax is assumed,
+            and no cost index is applied.
+        character_id: Character whose skills are used (default: active character).
+        use_character_skills: Read skills from ESI; if False assume all at level 5.
+        alpha_clone: Add the alpha clone tax.
+        include_job_cost: Fetch cost index and adjusted prices to compute job cost.
+        price_source: "none", "sell" (lowest sell) or "buy" (highest buy) regional
+            prices for materials and product, to compute total cost and profit.
+        region_id: Region for price_source (default The Forge / Jita).
+    """
+    sde = _get_sde()
+    try:
+        type_id = _resolve_item(sde, item)
+        profile = None
+        if facility:
+            profile = _get_facility_store().get(facility)
+            if profile is None:
+                names = [p.name for p in _get_facility_store().list()]
+                raise ValueError(f"Facility '{facility}' not found. Saved: {names}")
+        bp = sde.get_blueprint(type_id)
+        if bp is None or bp["activity"] is None:
+            raise ValueError(f"No manufacturing/reaction blueprint for '{sde.type_name(type_id)}'")
+
+        skills = None
+        if use_character_skills:
+            try:
+                skills = industry_calc.Skills.from_esi(
+                    skills_mod.get_skills(_get_client(character_id)))
+            except (RuntimeError, ESIError):
+                skills = None  # fall back to all-5
+
+        client = _get_public_client()
+        cost_index = adjusted = None
+        if include_job_cost:
+            adjusted = _cached("adjusted_prices", lambda: industry.get_adjusted_prices(client))
+            cost_index = 0.0
+            if profile is not None:
+                systems = _cached("industry_systems", lambda: industry.get_industry_systems(client))
+                for s in systems:
+                    if s.get("solar_system_id") == profile.solar_system_id:
+                        cost_index = next((float(ci["cost_index"]) for ci in s.get("cost_indices", [])
+                                           if ci["activity"] == bp["activity"]), 0.0)
+                        break
+
+        material_prices = product_price = None
+        if price_source in ("sell", "buy"):
+            act = bp["activities"][bp["activity"]]
+            mat_ids = [int(m["typeID"]) for m in act.get("materials", [])]
+            prices = _best_prices(client, mat_ids + [bp["product_type_id"]], region_id, price_source)
+            material_prices = {t: prices[t] for t in mat_ids if t in prices}
+            product_price = prices.get(bp["product_type_id"])
+
+        result = industry_calc.calculate_job(
+            sde, type_id, runs=runs, me=me, te=te, facility=profile, skills=skills,
+            cost_index=cost_index, adjusted_prices=adjusted, alpha_clone=alpha_clone,
+            material_prices=material_prices, product_price=product_price,
+        )
+    except (ValueError, ESIError) as e:
+        return json.dumps({"error": str(e)})
+    if skills is None:
+        result["modifiers"]["skills_note"] = "Character skills unavailable; assumed level 5."
+    if price_source in ("sell", "buy"):
+        result["price_source"] = {"side": price_source, "region_id": region_id}
+    result["sde_release"] = sde.release
+    return json.dumps(result, indent=2)
 
 
 # ──────────────────────────────────────────────

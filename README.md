@@ -329,6 +329,29 @@ mindmap
 | `get_blueprints_list` | All blueprints with ME/TE/runs info |
 | `get_industry_jobs_list` | Active/completed manufacturing & research jobs |
 
+### Industry Calculations
+
+| Tool | Description |
+|---|---|
+| `sde_status` / `sde_update` | Local copy of CCP's Static Data Export (auto-downloaded, checked daily) |
+| `find_blueprint` | Base materials, products and time of a blueprint (by item or blueprint name) |
+| `save_industry_facility` | Save a facility profile: structure type, system, rigs, industry tax |
+| `list_industry_facilities` / `delete_industry_facility` | Manage saved facility profiles |
+| `get_system_cost_index` | Industry cost indices of a solar system |
+| `calculate_industry_job` | Materials, time, job cost (EIV × cost index, tax, SCC 4%, alpha tax) and optional profit |
+
+`calculate_industry_job` applies blueprint ME/TE, structure hull bonuses (e.g. Raitaru −1% material, −15% time, −3% cost), rig bonuses with the high/low/null-sec multiplier, and the character's Industry / Advanced Industry / Reactions skills (read from ESI, or assumed at level 5).
+
+ESI does not expose a structure's rigs or tax, so they are saved once with `save_industry_facility` in `facilities.json`. Rig bonuses and security multipliers are read from the SDE dogma; which products a rig affects is derived from its name (e.g. *Basic Medium Ship*, *Equipment*, *Ammunition*). Edit `facilities.json` and set `categories` / `groups` on a rig to override that.
+
+The SDE tables are downloaded from `https://sde.evetech.net` into `sde_cache/` (override with `EVE_SDE_DIR` / `EVE_SDE_BASE_URL`). If the update check fails, the cached copy is used.
+
+Example prompts:
+```
+"Save my Raitaru in Hek with 1% tax and the Basic Small Ship ME I and TE I rigs"
+"How much does it cost to build 10 Rifters with a ME10/TE20 blueprint in my Raitaru? Use Jita sell prices"
+```
+
 ### Universe & Navigation
 
 | Tool | Description |
@@ -432,12 +455,16 @@ eve-esi-tool/
 │   ├── auth.py            # OAuth2 SSO + PKCE flow + token storage
 │   ├── client.py          # ESI HTTP client with auto token refresh
 │   ├── config.py          # Config loading (YAML)
+│   ├── sde.py             # Static Data Export download/cache (industry data)
+│   ├── facilities.py      # Saved industry facility profiles (rigs, tax)
+│   ├── industry_calc.py   # Materials / time / job cost / profit formulas
 │   └── endpoints/
 │       ├── assets.py          # Character assets
 │       ├── characters.py      # Character info, location, ship
 │       ├── fitting_analysis.py # EFT parsing, stats, comparison, skill requirements
 │       ├── fittings.py        # Ship fittings CRUD
 │       ├── hauling.py         # Asset analysis & pickup-run planner
+│       ├── industry.py        # System cost indices, adjusted prices
 │       ├── market.py          # Orders, prices, blueprints, industry
 │       ├── navigation.py      # Route planning & multi-stop optimization
 │       ├── skills.py          # Skills, queue, attributes, implants
@@ -452,7 +479,7 @@ eve-esi-tool/
 
 | Scope | Enables |
 |---|---|
-| `esi-skills.read_skills.v1` | `get_skills_summary`, `compare_skills_across_characters`, `check_fit_readiness` |
+| `esi-skills.read_skills.v1` | `get_skills_summary`, `compare_skills_across_characters`, `check_fit_readiness`, `calculate_industry_job` (skills) |
 | `esi-skills.read_skillqueue.v1` | `get_skill_queue`, `get_character_attributes` |
 | `esi-clones.read_implants.v1` | `get_active_implants` |
 | `esi-assets.read_assets.v1` | `get_assets_list`, `search_assets`, `get_assets_summary`, `find_valuables_to_haul` |
@@ -467,7 +494,7 @@ eve-esi-tool/
 | `esi-contracts.read_character_contracts.v1` | Future: contract tools |
 | `esi-universe.read_structures.v1` | Asset locations in player structures |
 
-> **Note:** Fitting analysis tools (`get_ship_fit_stats`, `compare_ship_fits`, `get_fit_required_skills`) and universe/navigation tools (`plan_route`, `lookup_item_type`, etc.) use **public ESI endpoints** and don't require any scopes.
+> **Note:** Fitting analysis tools (`get_ship_fit_stats`, `compare_ship_fits`, `get_fit_required_skills`) universe/navigation tools (`plan_route`, `lookup_item_type`, etc.) and industry calculation tools use **public ESI endpoints** and don't require any scopes.
 
 ---
 

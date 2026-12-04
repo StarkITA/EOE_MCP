@@ -12,7 +12,11 @@ This is a Python package that interfaces with the EVE Online ESI API via OAuth2 
   - `auth.py` - OAuth2 SSO flow and token storage
   - `client.py` - ESI HTTP client with auto token refresh
   - `config.py` - Config loading
-  - `endpoints/` - ESI endpoint modules: `assets`, `characters`, `fitting_analysis`, `fittings`, `hauling`, `market`, `navigation`, `skills`, `universe`, `wallet`
+  - `endpoints/` - ESI endpoint modules: `assets`, `characters`, `fitting_analysis`, `fittings`, `hauling`, `industry`, `market`, `navigation`, `skills`, `universe`, `wallet`
+  - `sde.py` - Downloads/caches CCP's Static Data Export (blueprints, types, groups, dogma) in `sde_cache/`
+  - `facilities.py` - Saved industry facility profiles (structure, system, rigs, tax) in `facilities.json`
+  - `industry_calc.py` - Pure industry formulas: materials (ME), time (TE/skills), job cost, profit
+- `tests/` - pytest suite (`python -m pytest`); SDE fixtures in `tests/fixtures/sde/`
 
 ## Scripts Folder
 - All temporary or ad-hoc scripts must be saved to `scripts/` (e.g. `scripts/check_cargo.py`)
