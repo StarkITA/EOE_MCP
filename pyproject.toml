@@ -10,7 +10,12 @@ dependencies = [
     "cryptography>=41.0.0",
     "click>=8.1.0",
     "rich>=13.0.0",
-    "mcp[cli]>=1.0.0",
+    "mcp[cli]>=1.0.0,<2",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0",
 ]
 
 [project.scripts]
