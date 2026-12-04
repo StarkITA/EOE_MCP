@@ -23,6 +23,23 @@ TRANSPORTS = ("stdio", "streamable-http", "sse")
 LOOPBACK_HOSTS = ("127.0.0.1", "localhost", "::1")
 
 
+def normalize_public_url(value: Optional[str]) -> Optional[str]:
+    """'eve-dash.example.com/' -> 'https://eve-dash.example.com' (None if empty).
+
+    A URL without scheme would otherwise be treated as a relative path in
+    redirects (https://mcp-host/eve-dash.example.com/...).
+    """
+    value = (value or "").strip().rstrip("/")
+    if not value:
+        return None
+    if "://" not in value:
+        import sys
+        print(f"WARNING: public URL '{value}' has no scheme; using https://{value}",
+              file=sys.stderr)
+        value = f"https://{value}"
+    return value
+
+
 def _env_list(name: str) -> list[str]:
     return [v.strip() for v in os.environ.get(name, "").split(",") if v.strip()]
 
