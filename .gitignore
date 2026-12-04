@@ -17,3 +17,5 @@ tokens.json
 .pytest_cache/
 .ruff_cache/
 
+sde_cache/
+facilities.json
