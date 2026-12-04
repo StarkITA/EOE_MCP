@@ -1,4 +1,4 @@
-{"_key": 691, "blueprintTypeID": 691, "maxProductionLimit": 300, "activities": {"manufacturing": {"materials": [{"quantity": 32000, "typeID": 34}, {"quantity": 6000, "typeID": 35}, {"quantity": 1, "typeID": 36}], "products": [{"quantity": 1, "typeID": 587}], "time": 6000}}}
+{"_key": 691, "blueprintTypeID": 691, "maxProductionLimit": 300, "activities": {"manufacturing": {"materials": [{"quantity": 32000, "typeID": 34}, {"quantity": 6000, "typeID": 35}, {"quantity": 1, "typeID": 36}], "products": [{"quantity": 1, "typeID": 587}], "time": 6000}, "research_material": {"time": 210}}}
 {"_key": 11372, "blueprintTypeID": 11372, "maxProductionLimit": 10, "activities": {"manufacturing": {"materials": [{"quantity": 100000, "typeID": 34}], "products": [{"quantity": 1, "typeID": 11371}], "time": 60000}}}
 {"_key": 2186, "blueprintTypeID": 2186, "maxProductionLimit": 300, "activities": {"manufacturing": {"materials": [{"quantity": 2000, "typeID": 34}], "products": [{"quantity": 1, "typeID": 2185}], "time": 1200}}}
 {"_key": 17322, "activities": {"manufacturing": {"materials": [{"quantity": 100, "typeID": 34}], "products": [{"quantity": 1, "typeID": 11399}], "time": 1000}}}

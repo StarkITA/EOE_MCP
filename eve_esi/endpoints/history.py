@@ -83,6 +83,11 @@ def mining_ledger(client: ESIClient) -> Fetched:
     return _get_all(client, f"/characters/{client.character_id}/mining/")
 
 
+def solar_systems(client: ESIClient) -> Fetched:
+    """IDs of every solar system (public)."""
+    return _get(client, "/universe/systems/", authenticated=False)
+
+
 def market_prices(client: ESIClient) -> Fetched:
     """CCP average/adjusted prices for every type (public)."""
     return _get(client, "/markets/prices/", authenticated=False)

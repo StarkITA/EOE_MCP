@@ -507,6 +507,12 @@ def create_app(
         return JSONResponse(await anyio.to_thread.run_sync(search))
 
     @page
+    async def systems_suggest(request: Request) -> Response:
+        q = (request.query_params.get("q") or "")[:60]
+        rows = await anyio.to_thread.run_sync(lambda: ind.search_systems(db, q))
+        return JSONResponse([{"name": r["name"], "id": r["id"]} for r in rows])
+
+    @page
     async def project_remove_item(request: Request) -> Response:
         pid, iid = request.path_params["pid"], request.path_params["iid"]
         await anyio.to_thread.run_sync(lambda: ind.remove_item(db, pid, iid))
@@ -657,34 +663,94 @@ def create_app(
         await anyio.to_thread.run_sync(lambda: ind.facility_store().delete(f.get("name", "")))
         return _redirect("/industria/strutture")
 
+    def _research_params(qp, facilities: dict):
+        from dashboard.research import DEFAULT_MIN_ISK_HOUR, DEFAULT_RUNS, ResearchSettings
+
+        def num(key: str, default: float, lo: float, hi: float) -> float:
+            try:
+                return min(hi, max(lo, float((qp.get(key) or "").replace(",", "."))))
+            except ValueError:
+                return default
+        settings = ResearchSettings(
+            expected_runs=int(num("runs", DEFAULT_RUNS, 1, 1_000_000)),
+            batch_runs=int(num("batch", 0, 0, 1_000_000)),
+            min_isk_per_hour=num("min", DEFAULT_MIN_ISK_HOUR / 1e6, 0, 1e6) * 1e6)
+
+        def pick(key: str, default):
+            if key not in qp:
+                return default
+            return facilities.get(qp[key].lower()) if qp[key] else None
+        rf = pick("rf", ind.default_research_facility(facilities))
+        mf = pick("mf", ind.default_manufacturing_facility(facilities))
+        params = {"runs": settings.expected_runs, "batch": settings.batch_runs,
+                  "min": settings.min_isk_per_hour / 1e6,
+                  "rf": rf.name if rf else "", "mf": mf.name if mf else ""}
+        return settings, rf, mf, params
+
     @page
     async def blueprints_page(request: Request) -> Response:
         qp = request.query_params
         char = _int(qp.get("char"))
         q = (qp.get("q") or "").strip().lower()[:80]
         kind = qp.get("kind", "")
+        todo = qp.get("todo") == "1"
 
         def build() -> dict:
             sde, sde_error = _sde_or_error()
+            facilities = _facilities()
+            settings, rf, mf, params = _research_params(qp, facilities)
             owned = ind.owned_blueprints(db)
-            rows = []
-            for type_id, items in owned.items():
-                name = sde.type_name(type_id) if sde else db.scalar(
-                    "SELECT name FROM names WHERE id = ?", (type_id,), f"#{type_id}")
-                if q and q not in name.lower():
-                    continue
-                for b in items:
-                    if char and b.character_id != char:
-                        continue
-                    if kind == "bpo" and not b.is_original or kind == "bpc" and b.is_original:
-                        continue
-                    rows.append({"name": name, "b": b})
-            rows.sort(key=lambda r: (r["name"], not r["b"].is_original, -r["b"].me))
-            return {"rows": rows[:1000], "total": len(rows), "chars": queries.characters(db),
-                    "sde_error": sde_error}
+            if char:
+                owned = {t: [b for b in items if b.character_id == char] for t, items in owned.items()}
+                owned = {t: items for t, items in owned.items() if items}
+            rows = ind.blueprint_catalogue(db, sde, owned, rf, mf, settings)
+            totals = {"bpo": sum(len(r["bpos"]) for r in rows),
+                      "bpc": sum(len(r["bpcs"]) for r in rows),
+                      "todo": sum(1 for r in rows if r["to_research"]),
+                      "todo_seconds": sum(r["todo_seconds"] for r in rows if r["to_research"])}
+            if q:
+                rows = [r for r in rows if q in r["name"].lower()]
+            if kind == "bpo":
+                rows = [r for r in rows if r["bpos"]]
+            elif kind == "bpc":
+                rows = [r for r in rows if r["bpcs"] and not r["bpos"]]
+            if todo:
+                rows = [r for r in rows if r["to_research"]]
+            return {"rows": rows[:1000], "total": len(rows), "totals": totals,
+                    "chars": queries.characters(db), "sde_error": sde_error,
+                    "facilities": list(facilities.values()), "params": params}
         data = await anyio.to_thread.run_sync(build)
         return render(request, "industry_blueprints.html", section="blueprint", char=char,
-                      q=q, kind=kind, **data)
+                      q=q, kind=kind, todo=todo, fmt_dur=ind.format_duration, **data)
+
+    @page
+    async def blueprint_detail(request: Request) -> Response:
+        type_id = request.path_params["type_id"]
+        qp = request.query_params
+
+        def build() -> dict:
+            sde, sde_error = _sde_or_error()
+            facilities = _facilities()
+            settings, rf, mf, params = _research_params(qp, facilities)
+            items = ind.owned_blueprints(db).get(type_id, [])
+            bpos = sorted((b for b in items if b.is_original), key=lambda b: (-b.me, -b.te))
+            bpcs = sorted((b for b in items if not b.is_original), key=lambda b: (-b.me, -b.te, -b.runs))
+            name = sde.type_name(type_id) if sde else f"#{type_id}"
+            analysis = None
+            if sde:
+                me = _int(qp.get("me"))
+                current = me if me is not None and 0 <= me <= 10 else (bpos[0].me if bpos else 0)
+                analysis = ind.analyse_blueprint(sde, ind.research_context(db), type_id, current,
+                                                 rf, mf, settings)
+            product = sde.type_name(analysis.product_type_id) if sde and analysis and \
+                analysis.product_type_id else None
+            return {"type_id": type_id, "bp_name": name, "bpos": bpos, "bpcs": bpcs,
+                    "analysis": analysis, "product": product, "sde_error": sde_error,
+                    "facilities": list(facilities.values()), "params": params,
+                    "settings": settings}
+        data = await anyio.to_thread.run_sync(build)
+        return render(request, "industry_blueprint.html", section="blueprint",
+                      fmt_dur=ind.format_duration, **data)
 
     @contextlib.asynccontextmanager
     async def lifespan(app: Starlette):
@@ -715,12 +781,14 @@ def create_app(
               methods=["POST"]),
         Route("/industria/progetti/{pid:int}/elimina", project_delete, methods=["POST"]),
         Route("/industria/prodotti", products_suggest),
+        Route("/industria/sistemi", systems_suggest),
         Route("/industria/strutture", facilities_page),
         Route("/industria/strutture/cerca", facilities_search),
         Route("/industria/strutture/modifica", facility_edit),
         Route("/industria/strutture/salva", facility_save, methods=["POST"]),
         Route("/industria/strutture/elimina", facility_delete, methods=["POST"]),
         Route("/industria/blueprint", blueprints_page),
+        Route("/industria/blueprint/{type_id:int}", blueprint_detail),
         Mount("/static", StaticFiles(directory=HERE / "static"), name="static"),
     ]
     app = Starlette(routes=routes, lifespan=lifespan)

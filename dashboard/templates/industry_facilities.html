@@ -3,7 +3,8 @@
 {% block content %}
 <div class="head"><div><h1>Industria</h1><div class="sub">Strutture salvate in <b>facilities.json</b>, condivise con il MCP</div></div>
   <form class="filters" method="get" action="/industria/strutture/cerca">
-    <input type="text" name="system" placeholder="Sistema solare, es. 5LJ-MD" required>
+    <input type="text" name="system" placeholder="Sistema solare, es. 5LJ-MD" required list="system-options" autocomplete="off" data-suggest="/industria/sistemi">
+    <datalist id="system-options"></datalist>
     <button type="submit">Cerca strutture</button>
   </form>
 </div>

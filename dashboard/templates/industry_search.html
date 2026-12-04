@@ -3,7 +3,8 @@
 {% block content %}
 <div class="head"><div><h1>Industria</h1><div class="sub">Strutture visibili ai tuoi personaggi{% if result %} in <b>{{ result.system.name }}</b> ({{ '%.1f'|format(result.system.security_status) }}){% endif %}</div></div>
   <form class="filters" method="get" action="/industria/strutture/cerca">
-    <input type="text" name="system" value="{{ system }}" placeholder="Sistema solare" required>
+    <input type="text" name="system" value="{{ system }}" placeholder="Sistema solare" required list="system-options" autocomplete="off" data-suggest="/industria/sistemi">
+    <datalist id="system-options"></datalist>
     <button type="submit">Cerca</button>
   </form>
 </div>

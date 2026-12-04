@@ -293,3 +293,73 @@ def test_product_autocomplete(iweb, ienv, sde):
     pid = ind.create_project(ienv["db"], "x", None, None, True, False)
     page = client.get(f"/industria/progetti/{pid}").text
     assert 'data-suggest="/industria/prodotti"' in page and 'list="product-options"' in page
+
+
+# ── ME research ─────────────────────────────────────────────────
+
+def test_me_research_levels(sde):
+    from dashboard.research import ResearchSettings, analyse_me
+    prices = {34: 4.0, 35: 10.0, 36: 60.0}
+    a = analyse_me(sde, 691, 0, prices=prices, adjusted=prices,
+                   settings=ResearchSettings(expected_runs=100))
+    assert a.rank == 2 and a.eiv == pytest.approx(188_060)
+    lv1 = a.levels[0]
+    assert lv1.seconds == pytest.approx(105 * 2 * 0.75 * 0.85)
+    assert lv1.savings_total == pytest.approx(32_000 * 4 + 6_000 * 10)  # mexallon floor: no saving
+    assert lv1.cost == pytest.approx(105 * 0.02 / 105 * 188_060 * 0.04)
+    assert lv1.payback_runs == pytest.approx(lv1.cost / (lv1.savings_total / 100))
+    # 1M ISK/h minimum: level 4 needs ~17 min of research for ~188k ISK.
+    assert a.recommended == 3 and "ME 3" in a.reason
+    # No minimum: stop where the job costs more than it saves (level 10).
+    a0 = analyse_me(sde, 691, 0, prices=prices, adjusted=prices,
+                    settings=ResearchSettings(expected_runs=100, min_isk_per_hour=0))
+    assert a0.levels[-1].net < 0 and a0.recommended == 9
+    # Already at the useful level.
+    a5 = analyse_me(sde, 691, 5, prices=prices, adjusted=prices)
+    assert a5.recommended == 5 and a5.levels[0].level == 6 and "Già" in a5.reason
+    assert analyse_me(sde, 46166, 0, prices=prices, adjusted=prices).error
+
+
+def test_research_multipliers_structure_and_rig(sde):
+    from dashboard.research import ResearchSettings, research_multipliers
+    lab = FacilityProfile(
+        name="Lab", structure_type="sotiyo", solar_system_id=30004345, security_status=-0.3,
+        rigs=[RigProfile(name="Standup XL-Set Laboratory Optimization I", type_id=37183,
+                         activity="research"),
+              RigProfile(name="Standup XL-Set Ship Manufacturing Efficiency I", type_id=37180,
+                         activity="manufacturing")])
+    t, c = research_multipliers(sde, lab, ResearchSettings())
+    assert t == pytest.approx(0.75 * 0.85 * 0.70 * (1 - 0.42), rel=1e-3)
+    assert c == pytest.approx(0.95 * (1 - 0.21), rel=1e-3)
+    t0, c0 = research_multipliers(sde, None, ResearchSettings(metallurgy=0, advanced_industry=0))
+    assert (t0, c0) == (1.0, 1.0)
+
+
+def test_blueprint_catalogue_and_detail(iweb, ienv):
+    client, _ = iweb
+    db = ienv["db"]
+    _add_blueprint(db, 2, ALT, 691, -2, me=8, te=10, runs=5)
+    r = client.get("/industria/blueprint?runs=100&min=1")
+    assert r.status_code == 200
+    assert "Rifter Blueprint" in r.text and "ME 10 ✓" in r.text
+    assert "1 · 5 run" in r.text  # one BPC, 5 runs
+    assert "/industria/blueprint/691?" in r.text
+    r = client.get("/industria/blueprint?todo=1&runs=100&min=1")
+    assert "Rifter Blueprint" not in r.text  # MAIN's BPO is ME 10 already
+    r = client.get("/industria/blueprint/691?runs=100&min=1&me=0&rf=&mf=")
+    assert r.status_code == 200
+    assert "Ricerca ME da 0 a 10" in r.text and "Conviene arrivare a ME 3" in r.text
+    for text in ("non si ripaga", "poco ISK/ora", "Alt Pilot", "conviene"):
+        assert text in r.text, text
+    r = client.get("/industria/blueprint/691?rf=Test+Sotiyo")
+    assert "Test Sotiyo" in r.text
+
+
+def test_system_autocomplete(iweb, ienv):
+    client, _ = iweb
+    assert ienv["db"].scalar("SELECT name FROM solar_systems WHERE id = 30004345") == "5LJ-MD"
+    assert ind.search_systems(ienv["db"], "5lj") == [{"id": 30004345, "name": "5LJ-MD"}]
+    assert ind.search_systems(ienv["db"], "ta") == [{"id": 30000142, "name": "Jita"}]
+    assert ind.search_systems(ienv["db"], "%") == []
+    assert client.get("/industria/sistemi?q=JI").json() == [{"name": "Jita", "id": 30000142}]
+    assert 'data-suggest="/industria/sistemi"' in client.get("/industria/strutture").text
