@@ -173,3 +173,5 @@ code { background: #0b0f14; border: 1px solid var(--line); padding: 1px 5px; fon
 table.contracts tr.detail td { border-bottom: 1px solid var(--line); padding-top: 0; }
 table.contracts tr.detail:hover td { background: transparent; }
 details summary { cursor: pointer; }
+.section-title { font-size: 13px; letter-spacing: .16em; text-transform: uppercase; color: var(--muted);
+  font-weight: 600; margin: 28px 0 12px; padding-top: 18px; border-top: 1px solid var(--line); }

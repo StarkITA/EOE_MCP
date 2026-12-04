@@ -273,6 +273,7 @@ def test_login_pages_and_add_character(web, env):
     assert "217.00 M ISK" in client.get("/").text
     page = client.get("/contratti").text
     assert "Trit sale" in page and "Buyer Person" in page and "Tritanium" in page
+    assert "Per personaggio" in page and "Entrate giornaliere" in page
     assert "Tritanium" in client.get("/asset?q=trit").text
 
     r = sso(client, exchanged, make_token(STRANGER, "New Alt"), start="/personaggi/aggiungi")

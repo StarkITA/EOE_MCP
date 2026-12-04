@@ -7,6 +7,10 @@
   <form class="filters" method="get">{{ month_select(months, ym) }}{{ char_select(chars, char) }}</form>
 </div>
 
+{% set tab = 'Contratti' %}
+{% include "_activity.html" %}
+
+<h2 class="section-title">Dettaglio per contratto{% if char %} · {{ (chars|selectattr('character_id', 'equalto', char)|first).name }}{% endif %}</h2>
 <div class="grid g3" style="margin-bottom:18px">
   <div class="tile"><div class="k">Entrate da contratti</div><div class="v accent">{{ cv.income|isk }} ISK</div><div class="s">{{ cv.count }} contratti con movimenti</div></div>
   <div class="tile"><div class="k">Uscite per contratti</div><div class="v">{{ cv.expenses|isk }} ISK</div><div class="s">prezzi pagati, broker fee, tasse</div></div>
