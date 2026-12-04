@@ -1,0 +1,50 @@
+{# Activity panel: expects ov, tab, ym, path #}
+{% set t = ov.total %}
+<section class="panel">
+  <div class="panel-head">
+    <div><h2>{{ 'Tutte le attività' if tab == 'Tutto' else tab }}</h2>
+      <div class="muted">{% if tab == 'Contratti' and path != '/contratti' %}<a href="/contratti?month={{ ym }}">Dettaglio per contratto ›</a> · {% endif %}Entrate del mese · {{ ym|month_label }} · uscite {{ ov.expenses|isk }} ISK · netto {{ (t.total - ov.expenses)|isk }} ISK</div></div>
+    <div class="hero">{{ t.total|isk }} ISK</div>
+  </div>
+
+  <div class="grid g2" style="margin-top:16px">
+    <div class="tile"><div class="k">Media ISK / ora</div><div class="v">{{ t.per_hour|isk }} ISK</div><div class="s">su {{ t.hours }} ore attive{% if tab == 'Mining' %} (il mining ledger è giornaliero){% endif %}</div></div>
+    <div class="tile"><div class="k">Media ISK / giorno</div><div class="v">{{ t.per_day|isk }} ISK</div><div class="s">su {{ t.days }} giorni con entrate</div></div>
+    {% if tab == 'Tutto' %}
+    <div class="tile"><div class="k">Attività migliore ISK / ora</div>
+      {% if ov.best_hour %}<div class="v accent">{{ ov.best_hour.category }}</div><div class="s">{{ ov.best_hour.per_hour|isk }} ISK/h · {{ ov.best_hour.hours }} ore</div>{% else %}<div class="v muted">—</div>{% endif %}</div>
+    <div class="tile"><div class="k">Attività migliore ISK / giorno</div>
+      {% if ov.best_day %}<div class="v accent">{{ ov.best_day.category }}</div><div class="s">{{ ov.best_day.per_day|isk }} ISK/giorno · {{ ov.best_day.days }} giorni</div>{% else %}<div class="v muted">—</div>{% endif %}</div>
+    {% endif %}
+  </div>
+
+  <div class="split" style="margin-top:24px">
+    {% if tab == 'Tutto' %}
+    <div>
+      <h2>Per fonte</h2>
+      <div class="donut-wrap">{{ charts.donut(ov.by_source)|safe }}</div>
+      {{ charts.legend(ov.by_source)|safe }}
+    </div>
+    {% endif %}
+    <div>
+      <h2>Per personaggio</h2>
+      <div class="donut-wrap">{{ charts.donut(ov.by_character)|safe }}</div>
+      {{ charts.legend(ov.by_character_all)|safe }}
+    </div>
+    {% if tab != 'Tutto' %}
+    <div>
+      <h2>Dettaglio per personaggio</h2>
+      <table>
+        <tr><th>Personaggio</th><th class="num">Entrate</th></tr>
+        {% for s in ov.by_character_all %}<tr><td><span class="sw" style="background:{{ s.color }}"></span> {{ s.label }}</td><td class="num">{{ s.value|isk }} ISK</td></tr>{% else %}<tr><td colspan="2" class="muted">Nessuna entrata in questo mese.</td></tr>{% endfor %}
+      </table>
+    </div>
+    {% endif %}
+  </div>
+</section>
+
+<section class="panel">
+  <h2>Entrate giornaliere · {{ ym|month_label }}</h2>
+  {% set color = '#338ced' if tab == 'Tutto' else color_for(tab) %}
+  {{ charts.bars(ov.days, color=color, label_key='label', value_key='total', label_every=2)|safe }}
+</section>

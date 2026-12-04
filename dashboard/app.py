@@ -334,7 +334,8 @@ def create_app(
 
         def build() -> dict:
             return {"months": queries.available_months(db), "chars": queries.characters(db),
-                    "cv": queries.contract_view(db, ym, char)}
+                    "cv": queries.contract_view(db, ym, char),
+                    "ov": queries.overview(db, ym, "Contratti")}
         data = await anyio.to_thread.run_sync(build)
         return render(request, "contracts.html", ym=ym, char=char, **data)
 
