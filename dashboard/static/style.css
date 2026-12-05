@@ -333,3 +333,9 @@ td.warn { color: var(--warn); }
   .costs-bar .transport { margin-left: 0; }
   .entry-actions { flex-wrap: wrap; }
 }
+
+/* Bill of materials: stock columns, "only missing" filter, multibuy copy. */
+.bom-tools { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.bom tr.covered td { opacity: .55; }
+.bom:has(.only-missing:checked) tr.covered { display: none; }
+.bom tr.total td { font-weight: 600; border-top: 1px solid var(--line, #2a3442); }
