@@ -1,12 +1,12 @@
 {# month / character selectors; expects months, ym, chars, char #}
 {% macro month_select(months, ym) -%}
-<select name="month" aria-label="Mese">
-  {% for m in months %}<option value="{{ m }}" {{ 'selected' if m == ym }}>{{ m|month_label }}{% if loop.first %} (corrente){% endif %}</option>{% endfor %}
+<select name="month" aria-label="{{ _('Mese') }}">
+  {% for m in months %}<option value="{{ m }}" {{ 'selected' if m == ym }}>{{ m|month_label }}{% if loop.first %} ({{ _("corrente") }}){% endif %}</option>{% endfor %}
 </select>
 {%- endmacro %}
 {% macro char_select(chars, char) -%}
-<select name="char" aria-label="Personaggio">
-  <option value="">Tutti i personaggi</option>
+<select name="char" aria-label="{{ _('Personaggio') }}">
+  <option value="">{{ _("Tutti i personaggi") }}</option>
   {% for c in chars %}<option value="{{ c.character_id }}" {{ 'selected' if c.character_id == char }}>{{ c.name }}</option>{% endfor %}
 </select>
 {%- endmacro %}

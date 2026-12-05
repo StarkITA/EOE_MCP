@@ -578,6 +578,16 @@ prices set by hand on a node are kept. All estimates read the SQLite view
 `est_prices`, rebuilt when the setting changes. Job install costs always use
 CCP's adjusted price, as the game does.
 
+**Language.** Impostazioni also sets the interface language, Italian (default)
+or English, for every page and for messages built by the server. Each string
+has an entry in a dictionary file per language, `dashboard/locales/it.json`
+and `en.json`: the key is the Italian text used in the code (`{{ _("...") }}`
+in templates, `t("...")` in Python, `N_("...")` for constants), the value is
+what is shown, with `{name}` placeholders. After adding or changing a string run
+`python -m dashboard.i18n_tools`: it adds missing keys (English ones as
+`TODO: ...`) and lists unused ones; the test suite fails while a key is
+missing or still `TODO`.
+
 **Login.** "Accedi con EVE Online" on `/login`. Only characters already in
 `tokens.json` can log in; once logged in, "Aggiungi personaggio" links more.
 A character not yet linked is refused and its token is not stored. If no

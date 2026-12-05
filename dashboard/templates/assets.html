@@ -1,44 +1,44 @@
 {% extends "base.html" %}
 {% from "_filters.html" import char_select %}
-{% block title %}Asset · EVE Dashboard{% endblock %}
+{% block title %}{{ _("Asset") }} · EVE Dashboard{% endblock %}
 {% block content %}
 <div class="head">
-  <div><h1>Asset</h1><div class="sub">Valore stimato <b>{{ a.total|isk }} ISK</b> · {{ '{:,}'.format(a.count) }} oggetti · {{ price_settings.label }}, BPC a zero</div></div>
+  <div><h1>{{ _("Asset") }}</h1><div class="sub">{{ _("Valore stimato") }} <b>{{ a.total|isk }} ISK</b> · {{ _("{n} oggetti", n='{:,}'.format(a.count)) }} · {{ price_settings.label }}, {{ _("BPC a zero") }}</div></div>
   <form class="filters" method="get">
     {{ char_select(chars, char) }}
-    <input type="search" name="q" value="{{ q }}" placeholder="Cerca un oggetto…">
-    <button type="submit">Cerca</button>
+    <input type="search" name="q" value="{{ q }}" placeholder="{{ _('Cerca un oggetto…') }}">
+    <button type="submit">{{ _("Cerca") }}</button>
   </form>
 </div>
 
 {% if q %}
 <section class="panel">
-  <h2>Risultati per “{{ q }}” ({{ a.search|length }})</h2>
+  <h2>{{ _("Risultati per “{q}” ({n})", q=q, n=a.search|length) }}</h2>
   <div class="table-scroll"><table>
-    <tr><th></th><th>Oggetto</th><th>Personaggio</th><th>Luogo</th><th>Slot</th><th class="num">Quantità</th><th class="num">Valore</th></tr>
+    <tr><th></th><th>{{ _("Oggetto") }}</th><th>{{ _("Personaggio") }}</th><th>{{ _("Luogo") }}</th><th>{{ _("Slot") }}</th><th class="num">{{ _("Quantità") }}</th><th class="num">{{ _("Valore") }}</th></tr>
     {% for r in a.search %}
     <tr><td class="icon"><img src="{{ IMAGE_SERVER }}/types/{{ r.type_id }}/icon?size=32" alt="" loading="lazy"></td>
       <td>{{ r.type_name }}{% if r.is_blueprint_copy %} <span class="tag">BPC</span>{% endif %}</td><td>{{ r.character_name }}</td>
       <td class="muted">{{ r.location_name }}</td><td class="muted">{{ r.location_flag }}</td>
       <td class="num">{{ '{:,}'.format(r.quantity) }}</td><td class="num">{{ r.value|isk }}</td></tr>
-    {% else %}<tr><td colspan="7" class="muted">Nessun oggetto trovato.</td></tr>{% endfor %}
+    {% else %}<tr><td colspan="7" class="muted">{{ _("Nessun oggetto trovato.") }}</td></tr>{% endfor %}
   </table></div>
 </section>
 {% endif %}
 
 <div class="split">
   <section class="panel">
-    <h2>Per personaggio</h2>
+    <h2>{{ _("Per personaggio") }}</h2>
     <table>
-      <tr><th></th><th>Personaggio</th><th class="num">Valore</th></tr>
+      <tr><th></th><th>{{ _("Personaggio") }}</th><th class="num">{{ _("Valore") }}</th></tr>
       {% for c in a.by_character %}<tr><td class="icon"><img src="{{ IMAGE_SERVER }}/characters/{{ c.character_id }}/portrait?size=32" alt=""></td><td><a href="?char={{ c.character_id }}">{{ c.name }}</a></td><td class="num">{{ c.value|isk }} ISK</td></tr>
-      {% else %}<tr><td colspan="3" class="muted">Nessun asset sincronizzato ancora.</td></tr>{% endfor %}
+      {% else %}<tr><td colspan="3" class="muted">{{ _("Nessun asset sincronizzato ancora.") }}</td></tr>{% endfor %}
     </table>
   </section>
   <section class="panel">
-    <h2>Per luogo</h2>
+    <h2>{{ _("Per luogo") }}</h2>
     <table>
-      <tr><th>Luogo</th><th class="num">Valore</th></tr>
+      <tr><th>{{ _("Luogo") }}</th><th class="num">{{ _("Valore") }}</th></tr>
       {% for l in a.by_location %}<tr><td>{{ l.name }}</td><td class="num">{{ l.value|isk }} ISK</td></tr>
       {% else %}<tr><td colspan="2" class="muted">—</td></tr>{% endfor %}
     </table>
@@ -46,9 +46,9 @@
 </div>
 
 <section class="panel">
-  <h2>Oggetti di maggior valore</h2>
+  <h2>{{ _("Oggetti di maggior valore") }}</h2>
   <div class="table-scroll"><table>
-    <tr><th></th><th>Oggetto</th><th class="num">Quantità</th><th class="num">Prezzo</th><th class="num">Valore</th></tr>
+    <tr><th></th><th>{{ _("Oggetto") }}</th><th class="num">{{ _("Quantità") }}</th><th class="num">{{ _("Prezzo") }}</th><th class="num">{{ _("Valore") }}</th></tr>
     {% for it in a.top_items %}
     <tr><td class="icon"><img src="{{ IMAGE_SERVER }}/types/{{ it.type_id }}/icon?size=32" alt="" loading="lazy"></td><td><a href="?q={{ it.name|urlencode }}{% if char %}&char={{ char }}{% endif %}">{{ it.name }}</a></td>
       <td class="num">{{ '{:,}'.format(it.qty) }}</td><td class="num">{{ it.price|isk }}</td><td class="num">{{ it.value|isk }} ISK</td></tr>

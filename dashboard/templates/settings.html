@@ -1,46 +1,54 @@
 {% extends "base.html" %}
-{% block title %}Impostazioni · EVE Dashboard{% endblock %}
+{% block title %}{{ _("Impostazioni") }} · EVE Dashboard{% endblock %}
 {% block content %}
-<div class="head"><div><h1>Impostazioni</h1><div class="sub">Valgono per tutta la dashboard e per tutti i personaggi</div></div></div>
-{% if saved %}<div class="notice">Impostazioni salvate.{% if ps.use_janice %} I prezzi Janice si aggiornano in background; i progetti e i blueprint li scaricano anche all'apertura.{% endif %}</div>{% endif %}
-{% if refreshed is not none %}<div class="notice">Prezzi Janice aggiornati: {{ refreshed }} oggetti.</div>{% endif %}
+<div class="head"><div><h1>{{ _("Impostazioni") }}</h1><div class="sub">{{ _("Valgono per tutta la dashboard e per tutti i personaggi") }}</div></div></div>
+{% if saved %}<div class="notice">{{ _("Impostazioni salvate.") }}{% if ps.use_janice %} {{ _("I prezzi Janice si aggiornano in background; i progetti e i blueprint li scaricano anche all'apertura.") }}{% endif %}</div>{% endif %}
+{% if refreshed is not none %}<div class="notice">{{ _("Prezzi Janice aggiornati: {n} oggetti.", n=refreshed) }}</div>{% endif %}
 {% if price_error %}<div class="notice err">{{ price_error }}</div>{% endif %}
-{% if ps.source == 'janice' and not ps.janice_key %}<div class="notice err">Hai scelto Janice ma manca la chiave API: finché non la inserisci uso i prezzi ESI.</div>{% endif %}
+{% if ps.source == 'janice' and not ps.janice_key %}<div class="notice err">{{ _("Hai scelto Janice ma manca la chiave API: finché non la inserisci uso i prezzi ESI.") }}</div>{% endif %}
 
 <form method="post" action="/impostazioni" class="panel stack">
-  <h2>Prezzi per le stime</h2>
-  <p class="muted small">Usati per valore asset, mining, contratti, costi e ricavi dei progetti e risparmi della ricerca ME. Il costo dei job (valore stimato dell'oggetto) usa sempre l'adjusted price di CCP, come fa il gioco.</p>
+  <h2>{{ _("Lingua") }}</h2>
   <div class="grid g3">
-    <label>Fonte
-      <select name="price_source">
-        <option value="esi" {{ 'selected' if ps.source == 'esi' }}>ESI: prezzo medio CCP</option>
-        <option value="janice" {{ 'selected' if ps.source == 'janice' }}>Janice (più preciso)</option>
+    <label>{{ _("Lingua dell'interfaccia") }}
+      <select name="language">
+        {% for code, label in languages.items() %}<option value="{{ code }}" {{ 'selected' if code == LANG }}>{{ label }}</option>{% endfor %}
       </select></label>
-    <label>Mercato Janice
+  </div>
+
+  <h2 style="margin-top:12px">{{ _("Prezzi per le stime") }}</h2>
+  <p class="muted small">{{ _("Usati per valore asset, mining, contratti, costi e ricavi dei progetti e risparmi della ricerca ME. Il costo dei job (valore stimato dell'oggetto) usa sempre l'adjusted price di CCP, come fa il gioco.") }}</p>
+  <div class="grid g3">
+    <label>{{ _("Fonte") }}
+      <select name="price_source">
+        <option value="esi" {{ 'selected' if ps.source == 'esi' }}>{{ _("ESI: prezzo medio CCP") }}</option>
+        <option value="janice" {{ 'selected' if ps.source == 'janice' }}>{{ _("Janice (più preciso)") }}</option>
+      </select></label>
+    <label>{{ _("Mercato Janice") }}
       <select name="janice_market">
         {% for id, label in markets.items() %}<option value="{{ id }}" {{ 'selected' if id == ps.janice_market }}>{{ label }}</option>{% endfor %}
       </select></label>
-    <label>Prezzo Janice
+    <label>{{ _("Prezzo Janice") }}
       <select name="janice_kind">
-        {% for k, label in kinds.items() %}<option value="{{ k }}" {{ 'selected' if k == ps.janice_kind }}>{{ label }}</option>{% endfor %}
+        {% for k, label in kinds.items() %}<option value="{{ k }}" {{ 'selected' if k == ps.janice_kind }}>{{ _(label) }}</option>{% endfor %}
       </select></label>
   </div>
   <div class="grid g3">
-    <label class="wide">Chiave API Janice
+    <label class="wide">{{ _("Chiave API Janice") }}
       <input type="text" name="janice_key" value="" autocomplete="off" spellcheck="false"
-             placeholder="{{ ('salvata (' ~ key_hint ~ '), lascia vuoto per non cambiarla') if key_hint and not ps.key_from_env else ('dalla variabile JANICE_API_KEY' if ps.key_from_env else 'incolla qui la chiave') }}"></label>
-    {% if key_hint and not ps.key_from_env %}<label class="check"><input type="checkbox" name="clear_key" value="1"> Cancella la chiave salvata</label>{% endif %}
+             placeholder="{{ _('salvata ({hint}), lascia vuoto per non cambiarla', hint=key_hint) if key_hint and not ps.key_from_env else (_('dalla variabile JANICE_API_KEY') if ps.key_from_env else _('incolla qui la chiave')) }}"></label>
+    {% if key_hint and not ps.key_from_env %}<label class="check"><input type="checkbox" name="clear_key" value="1"> {{ _("Cancella la chiave salvata") }}</label>{% endif %}
   </div>
-  <p class="muted small">La chiave si chiede all'autore di Janice (Discord, vedi <a href="https://janice.e-351.com" target="_blank" rel="noopener">janice.e-351.com</a>). Resta solo nel database della dashboard. Split = media tra miglior buy e miglior sell; immediato = primo ordine, top 5 = media dei 5 ordini migliori.</p>
-  <div><button type="submit">Salva</button></div>
+  <p class="muted small">{{ _("La chiave si chiede all'autore di Janice (Discord, vedi janice.e-351.com). Resta solo nel database della dashboard. Split = media tra miglior buy e miglior sell; immediato = primo ordine, top 5 = media dei 5 ordini migliori.") }}</p>
+  <div><button type="submit">{{ _("Salva") }}</button></div>
 </form>
 
 {% if ps.use_janice %}
 <div class="panel stack">
-  <h2>Stato Janice</h2>
-  <p>{{ '{:,}'.format(janice.count) }} oggetti con prezzo{% if janice.last %} · ultimo aggiornamento {{ janice.last[:16]|replace('T', ' ') }} UTC{% endif %}.
-  {% if janice.error %}<br><span class="err">Ultimo errore: {{ janice.error }}</span>{% endif %}</p>
-  <form method="post" action="/impostazioni/prezzi/aggiorna"><button class="ghost" type="submit">Aggiorna prezzi ora</button></form>
+  <h2>{{ _("Stato Janice") }}</h2>
+  <p>{{ _("{n} oggetti con prezzo", n='{:,}'.format(janice.count)) }}{% if janice.last %} · {{ _("ultimo aggiornamento {t} UTC", t=janice.last[:16]|replace('T', ' ')) }}{% endif %}.
+  {% if janice.error %}<br><span class="err">{{ _("Ultimo errore") }}: {{ janice.error }}</span>{% endif %}</p>
+  <form method="post" action="/impostazioni/prezzi/aggiorna"><button class="ghost" type="submit">{{ _("Aggiorna prezzi ora") }}</button></form>
 </div>
 {% endif %}
 {% endblock %}

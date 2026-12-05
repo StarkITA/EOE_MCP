@@ -2,13 +2,13 @@
 {% macro research_params(params, facilities, hidden={}) %}
 <form class="params" method="get">
   {% for k, v in hidden.items() %}<input type="hidden" name="{{ k }}" value="{{ v }}">{% endfor %}
-  <label>Run previste<input type="number" name="runs" min="1" value="{{ params.runs }}"></label>
-  <label>Run per job<input type="number" name="batch" min="0" value="{{ params.batch }}" title="0 = tutte le run in un solo job"></label>
-  <label>Minimo M ISK/ora di ricerca<input type="number" name="min" min="0" step="0.1" value="{{ '%g'|format(params.min) }}"></label>
-  <label>Struttura di ricerca<select name="rf"><option value="">— nessuna (stazione NPC) —</option>
+  <label>{{ _("Run previste") }}<input type="number" name="runs" min="1" value="{{ params.runs }}"></label>
+  <label>{{ _("Run per job") }}<input type="number" name="batch" min="0" value="{{ params.batch }}" title="{{ _('0 = tutte le run in un solo job') }}"></label>
+  <label>{{ _("Minimo M ISK/ora di ricerca") }}<input type="number" name="min" min="0" step="0.1" value="{{ '%g'|format(params.min) }}"></label>
+  <label>{{ _("Struttura di ricerca") }}<select name="rf"><option value="">— {{ _("nessuna (stazione NPC)") }} —</option>
     {% for f in facilities %}<option {{ 'selected' if f.name == params.rf }}>{{ f.name }}</option>{% endfor %}</select></label>
-  <label>Struttura di produzione<select name="mf"><option value="">— nessuna —</option>
+  <label>{{ _("Struttura di produzione") }}<select name="mf"><option value="">— {{ _("nessuna") }} —</option>
     {% for f in facilities %}<option {{ 'selected' if f.name == params.mf }}>{{ f.name }}</option>{% endfor %}</select></label>
-  <button type="submit">Ricalcola</button>
+  <button type="submit">{{ _("Ricalcola") }}</button>
 </form>
 {% endmacro %}

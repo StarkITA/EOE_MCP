@@ -92,6 +92,13 @@
   // the page the server answers with (same URL) keeping scroll position and
   // the collapsed tree. A redirect elsewhere navigates as usual; any failure
   // (e.g. the redirect to EVE's login) falls back to a normal submit.
+  // data-confirm="question": ask before sending (capture phase, so it runs
+  // before the async submit below; the text comes translated from the page).
+  document.addEventListener("submit", (e) => {
+    const q = e.target.getAttribute("data-confirm");
+    if (q && !window.confirm(q)) e.preventDefault();
+  }, true);
+
   document.addEventListener("submit", async (e) => {
     const form = e.target;
     // getAttribute: a control named "action" (our buy/build buttons) shadows form.action.

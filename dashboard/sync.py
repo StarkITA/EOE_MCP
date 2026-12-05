@@ -20,9 +20,10 @@ from eve_esi.client import ESIClient, ESIError
 from eve_esi.config import AppConfig
 from eve_esi.endpoints import history, universe
 
-from dashboard import pricing
+from dashboard import i18n, pricing
 from dashboard.categories import categorize
 from dashboard.db import Database
+from dashboard.i18n import N_, t
 
 log = logging.getLogger("dashboard.sync")
 
@@ -48,15 +49,15 @@ class Dataset:
 
 
 DATASETS: list[Dataset] = [
-    Dataset("balance", "Saldo wallet", SCOPE_WALLET, 15 * 60),
-    Dataset("journal", "Journal wallet", SCOPE_WALLET, 30 * 60),
-    Dataset("transactions", "Transazioni mercato", SCOPE_WALLET, 30 * 60),
-    Dataset("orders", "Ordini di mercato", SCOPE_ORDERS, 20 * 60),
-    Dataset("assets", "Asset", SCOPE_ASSETS, 60 * 60),
-    Dataset("mining", "Mining ledger", SCOPE_MINING, 60 * 60),
-    Dataset("contracts", "Contratti", SCOPE_CONTRACTS, 30 * 60),
-    Dataset("blueprints", "Blueprint", SCOPE_BLUEPRINTS, 60 * 60),
-    Dataset("skills", "Skill", SCOPE_SKILLS, 6 * 60 * 60),
+    Dataset("balance", N_("Saldo wallet"), SCOPE_WALLET, 15 * 60),
+    Dataset("journal", N_("Journal wallet"), SCOPE_WALLET, 30 * 60),
+    Dataset("transactions", N_("Transazioni mercato"), SCOPE_WALLET, 30 * 60),
+    Dataset("orders", N_("Ordini di mercato"), SCOPE_ORDERS, 20 * 60),
+    Dataset("assets", N_("Asset"), SCOPE_ASSETS, 60 * 60),
+    Dataset("mining", N_("Mining ledger"), SCOPE_MINING, 60 * 60),
+    Dataset("contracts", N_("Contratti"), SCOPE_CONTRACTS, 30 * 60),
+    Dataset("blueprints", N_("Blueprint"), SCOPE_BLUEPRINTS, 60 * 60),
+    Dataset("skills", N_("Skill"), SCOPE_SKILLS, 6 * 60 * 60),
 ]
 DATASET_BY_NAME = {d.name: d for d in DATASETS}
 PRICES_INTERVAL = 6 * 3600
@@ -163,6 +164,7 @@ class Syncer:
             return
         try:
             self.running_since = utcnow()
+            i18n.set_language(i18n.load(self.db))  # messages saved in the chosen language
             config = self.load_config()
             auth = EVEAuth(config)
             tokens = auth.list_characters()
@@ -188,7 +190,7 @@ class Syncer:
                     if not self._due(char_id, ds.name):
                         continue
                     if ds.scope and ds.scope not in token.scopes:
-                        self._set_state(char_id, ds.name, error=f"Scope mancante: {ds.scope}",
+                        self._set_state(char_id, ds.name, error=t("Scope mancante: {scope}", scope=ds.scope),
                                         retry=SCOPE_RETRY)
                         continue
                     fn = getattr(self, f"_sync_{ds.name}")
@@ -208,14 +210,14 @@ class Syncer:
             expires = fn()
         except ESIError as e:
             if e.status_code in (401, 403):
-                msg, retry = f"Accesso negato da ESI ({e.status_code}): {e}", SCOPE_RETRY
+                msg, retry = t("Accesso negato da ESI ({status}): {error}", status=e.status_code, error=e), SCOPE_RETRY
             else:
                 msg, retry = str(e), ERROR_RETRY
             log.warning("sync %s/%s: %s", char_id, dataset, msg)
             self._set_state(char_id, dataset, error=msg, retry=retry)
             return False
         except requests.HTTPError as e:  # token refresh refused (revoked/expired grant)
-            msg = f"Login SSO non più valido, ricollega il personaggio ({e})"
+            msg = t("Login SSO non più valido, ricollega il personaggio ({error})", error=e)
             self._set_state(char_id, dataset, error=msg, retry=SCOPE_RETRY)
             return False
         except Exception as e:  # noqa: BLE001

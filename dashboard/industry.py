@@ -27,16 +27,17 @@ from eve_esi.facilities import (
 from eve_esi.sde import SDE, SDEError, SDEManager
 
 from dashboard.db import Database
+from dashboard.i18n import N_, t
 
 # EVE won't install a job longer than 30 days: an original (or a reaction
 # formula) has no run limit, but runs are capped to what fits in that time.
 MAX_JOB_SECONDS = 30 * 24 * 3600
 
 TAX_LABELS = {
-    "manufacturing": "Manufacture",
-    "capital_manufacturing": "Capital manufacture",
-    "supercapital_manufacturing": "Supercapital manufacture",
-    "reaction": "Reazioni",
+    "manufacturing": N_("Manufacture"),
+    "capital_manufacturing": N_("Capital manufacture"),
+    "supercapital_manufacturing": N_("Supercapital manufacture"),
+    "reaction": N_("Reazioni"),
 }
 # Which tax fields make sense per structure (guess from which service modules
 # each hull can fit: capital shipyard on Azbel/Sotiyo/Fortizar/Keepstar,
@@ -163,7 +164,7 @@ def facility_view(sde: Optional[SDE], f: FacilityProfile) -> dict[str, Any]:
     return {
         "profile": f,
         "security_class": f.security_class,
-        "taxes": [(k, TAX_LABELS[k], f.tax_for(k), k in f.tax_rates) for k in kinds],
+        "taxes": [(k, t(TAX_LABELS[k]), f.tax_for(k), k in f.tax_rates) for k in kinds],
         "rigs": [industry_calc.describe_rig(sde, r, f.security_class) for r in f.rigs],
         "hull": industry_calc._hull_bonuses(sde, f.structure_type),
     }
@@ -366,7 +367,8 @@ def check_skills(sde: SDE, required: list[dict], chars: dict[int, dict]) -> dict
         return {"skills": req, "status": "unknown", "capable": [], "gaps": {}}
     capable, gaps = [], {}
     for c in sorted(chars.values(), key=lambda c: c["name"].lower()):
-        miss = [f"{r['name']} {r['level']} (ha {c['skills'].get(r['type_id'], 0)})"
+        miss = [t("{skill} {level} (ha {n})", skill=r["name"], level=r["level"],
+                  n=c["skills"].get(r["type_id"], 0))
                 for r in req if c["skills"].get(r["type_id"], 0) < r["level"]]
         if miss:
             gaps[c["name"]] = miss
@@ -582,27 +584,28 @@ def build_plan(db: Database, sde: SDE, project: dict, facilities: dict[str, Faci
             job.bpc_runs = min(want, job.max_runs) if job.max_runs else want
         job.me, job.te, job.me_source = _blueprint_efficiency(have, activity, job.source)
         if o.get("me") is not None:
-            job.me, job.me_source = int(o["me"]), "impostato a mano"
+            job.me, job.me_source = int(o["me"]), t("impostato a mano")
         if o.get("te") is not None:
             job.te = int(o["te"])
 
         from dashboard.charts import isk
         chosen = facilities.get((o.get("facility") or "").lower()) if o.get("facility") else None
-        reason = "scelta a mano per questo componente" if chosen else ""
+        reason = t("scelta a mano per questo componente") if chosen else ""
         if chosen is None and defaults[activity] is not None:
             chosen = defaults[activity]
-            reason = ("struttura per reazioni del progetto" if activity == "reaction"
-                      else "struttura per manufacture del progetto")
+            reason = (t("struttura per reazioni del progetto") if activity == "reaction"
+                      else t("struttura per manufacture del progetto"))
         supercap = tax_kind(activity, sde.group_name(type_id)) == "supercapital_manufacturing"
         yards = [f for f in facilities.values() if f.supercapital_yard] if supercap else []
         name = sde.type_name(type_id)
         if supercap and not yards:
-            warnings.append(f"{name} si costruisce solo nel sistema con l'upgrade per le "
-                            "supercapital, ma nessuna struttura salvata ha il flag "
-                            "\"cantiere supercapital\": impostalo in Strutture.")
+            warnings.append(t("{name} si costruisce solo nel sistema con l'upgrade per le "
+                              "supercapital, ma nessuna struttura salvata ha il flag "
+                              "\"cantiere supercapital\": impostalo in Strutture.", name=name))
         elif supercap and chosen is not None and not chosen.supercapital_yard:
-            warnings.append(f"{name}: {chosen.name} non è nel sistema delle supercapital, "
-                            "uso una struttura con il flag \"cantiere supercapital\".")
+            warnings.append(t("{name}: {structure} non è nel sistema delle supercapital, "
+                              "uso una struttura con il flag \"cantiere supercapital\".",
+                              name=name, structure=chosen.name))
             chosen = None
         if chosen is None:
             candidates = yards or [f for f in facilities.values() if facility_can(f, activity)]
@@ -614,12 +617,12 @@ def build_plan(db: Database, sde: SDE, project: dict, facilities: dict[str, Faci
                     key=lambda x: (x[0], x[1]))
                 chosen = scored[0][2]
                 job.facility_auto = True
-                head = ("solo le strutture con il flag cantiere supercapital; " if yards else "")
-                reason = (f"{head}la più economica per questo job (materiali + install):\n"
+                head = (t("solo le strutture con il flag cantiere supercapital; ") if yards else "")
+                reason = (head + t("la più economica per questo job (materiali + install):") + "\n"
                           + "\n".join(f"{'→ ' if i == 0 else '   '}{f.name}: {isk(v)} ISK"
                                        for i, (v, _, f) in enumerate(scored[:6])))
             else:
-                reason = "nessuna struttura salvata adatta: stazione NPC senza bonus"
+                reason = t("nessuna struttura salvata adatta: stazione NPC senza bonus")
         job.facility_reason = reason
         job.result = run_job(job.blueprint_type_id, job.runs, job.me, job.te, chosen, activity,
                              job.source, job.bpc_runs)
@@ -641,8 +644,8 @@ def build_plan(db: Database, sde: SDE, project: dict, facilities: dict[str, Faci
         job.skills, job.skill_status = chk["skills"], chk["status"]
         job.capable, job.skill_gaps = chk["capable"], chk["gaps"]
         if job.skill_status == "missing":
-            warnings.append(f"{sde.type_name(job.product_type_id)}: nessun personaggio ha le skill "
-                            "per costruirlo (vedi la tab Skill).")
+            warnings.append(t("{name}: nessun personaggio ha le skill per costruirlo "
+                              "(vedi la tab Skill).", name=sde.type_name(job.product_type_id)))
 
     # Costs bottom-up: deepest components first.
     def unit_cost(type_id: int) -> float:
@@ -672,16 +675,16 @@ def build_plan(db: Database, sde: SDE, project: dict, facilities: dict[str, Faci
         product = sde.types.get(job.product_type_id)
         tech2 = bool(product and product.meta_group_id in ADVANCED_META_GROUPS)
         if bpos:
-            status, label = "ok", "BPO posseduto"
+            status, label = "ok", t("BPO posseduto")
         elif tech2:
             status = "ok" if bpc_runs >= job.runs else "warn"
-            label = (f"T2/T3: {bpc_runs} run da BPC" if bpcs else
-                     "T2/T3: nessun BPC, serve invenzione")
+            label = (t("T2/T3: {n} run da BPC", n=bpc_runs) if bpcs else
+                     t("T2/T3: nessun BPC, serve invenzione"))
         elif bpcs:
             status = "ok" if bpc_runs >= job.runs else "warn"
-            label = f"Manca il BPO, BPC per {bpc_runs} run"
+            label = t("Manca il BPO, BPC per {n} run", n=bpc_runs)
         else:
-            status, label = "missing", "Manca il BPO"
+            status, label = "missing", t("Manca il BPO")
         blueprints.append({
             "blueprint_type_id": bp_id, "name": sde.type_name(bp_id),
             "activity": job.activity, "runs": job.runs, "tech2": tech2,
@@ -776,19 +779,19 @@ def _blueprint_efficiency(have: list[OwnedBlueprint], activity: str,
                           source: str = "bpo") -> tuple[int, int, str]:
     """ME/TE to plan with: best owned blueprint of the chosen kind, else any, else 0/0."""
     if activity == "reaction":
-        return 0, 0, "reazione"
+        return 0, 0, t("reazione")
     bpos = [b for b in have if b.is_original]
     bpcs = [b for b in have if not b.is_original]
     if source == "bpc" and bpcs:
         b = max(bpcs, key=lambda b: (b.me, b.te))
-        return b.me, b.te, f"BPC di {b.character_name}"
+        return b.me, b.te, t("BPC di {name}", name=b.character_name)
     if bpos:
         b = max(bpos, key=lambda b: (b.me, b.te))
-        return b.me, b.te, f"BPO di {b.character_name}"
+        return b.me, b.te, t("BPO di {name}", name=b.character_name)
     if have:
         b = max(have, key=lambda b: (b.me, b.te))
-        return b.me, b.te, f"BPC di {b.character_name}"
-    return 0, 0, "nessun blueprint: ME/TE 0"
+        return b.me, b.te, t("BPC di {name}", name=b.character_name)
+    return 0, 0, t("nessun blueprint: ME/TE 0")
 
 
 def _cost_indices(db: Database) -> dict[tuple[int, str], float]:
@@ -815,7 +818,7 @@ def find_structures(config: Any, character_ids: list[int], system: str,
     else:
         found = universe.resolve_ids(public, [system]).get("systems", [])
         if not found:
-            raise ValueError(f"Sistema solare '{system}' non trovato")
+            raise ValueError(t("Sistema solare '{system}' non trovato", system=system))
         system_id = found[0]["id"]
     info = universe.get_system_info(public, system_id)
     sysinfo = {"id": system_id, "name": info.get("name"),
@@ -831,7 +834,7 @@ def find_structures(config: Any, character_ids: list[int], system: str,
     done, not_done = wait(futures, timeout=timeout + 5)
     pool.shutdown(wait=False, cancel_futures=True)
     if not_done:
-        warnings.add(f"{len(not_done)} personaggi non hanno risposto in tempo: riprova.")
+        warnings.add(t("{n} personaggi non hanno risposto in tempo: riprova.", n=len(not_done)))
     for fut in done:
         try:
             res = fut.result()
@@ -941,17 +944,20 @@ def next_level_tip(analysis: Any, runs: int) -> str:
     """Tooltip for the recommended ME: what the level after it would take and give."""
     from dashboard.charts import isk
     if analysis.recommended >= 10:
-        return f"ME {analysis.recommended}: già al massimo."
+        return t("ME {me}: già al massimo.", me=analysis.recommended)
     nxt = next((lv for lv in analysis.levels if lv.level == analysis.recommended + 1), None)
     if nxt is None:
         return ""
-    why = ("non si ripaga" if nxt.net <= 0 else
-           f"rende {isk(nxt.isk_per_hour)} ISK/ora, sotto il minimo")
-    return (f"Oltre ME {analysis.recommended}: ME {nxt.level} richiederebbe "
-            f"{format_duration(nxt.seconds)} di ricerca in più.\n"
-            f"Risparmio extra rispetto a ME {analysis.recommended}: {isk(nxt.savings_total)} ISK "
-            f"su {runs} run ({isk(nxt.savings_per_run)} a run).\n"
-            f"Costo del job {isk(nxt.cost)} ISK, netto {isk(nxt.net)} ISK: {why}.")
+    why = (t("non si ripaga") if nxt.net <= 0 else
+           t("rende {isk} ISK/ora, sotto il minimo", isk=isk(nxt.isk_per_hour)))
+    me = analysis.recommended
+    return "\n".join([
+        t("Oltre ME {me}: ME {next} richiederebbe {time} di ricerca in più.",
+          me=me, next=nxt.level, time=format_duration(nxt.seconds)),
+        t("Risparmio extra rispetto a ME {me}: {total} ISK su {runs} run ({per_run} a run).",
+          me=me, total=isk(nxt.savings_total), runs=runs, per_run=isk(nxt.savings_per_run)),
+        t("Costo del job {cost} ISK, netto {net} ISK: {why}.",
+          cost=isk(nxt.cost), net=isk(nxt.net), why=why)])
 
 
 def blueprint_catalogue(db: Database, sde: Optional[SDE], owned: dict[int, list[OwnedBlueprint]],

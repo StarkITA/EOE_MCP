@@ -4,60 +4,60 @@
 <div class="bnode{{ ' building' if n.building }}{{ ' root' if n.is_root }}" id="n{{ n.type_id }}" data-key="{{ project.id }}:{{ n.type_id }}:{{ n.level }}">
   <div class="bnode-row">
     <div class="bnode-name">
-      {% if n.children %}<button type="button" class="bnode-toggle" aria-expanded="true" title="Comprimi / espandi i componenti">▾</button>{% else %}<span class="bnode-toggle-space"></span>{% endif %}
+      {% if n.children %}<button type="button" class="bnode-toggle" aria-expanded="true" title="{{ _('Comprimi / espandi i componenti') }}">▾</button>{% else %}<span class="bnode-toggle-space"></span>{% endif %}
       <img src="{{ IMAGE_SERVER }}/types/{{ n.type_id }}/icon?size=64" alt="" loading="lazy">
       <div><div class="nm">{{ n.name }}</div>
         <div class="badges">
-          {% if not n.buildable %}<span class="status-pill">materiale di base</span>{% endif %}
-          {% if n.activity == 'reaction' %}<span class="status-pill">reazione</span>{% endif %}
-          {% if n.price_override is not none %}<span class="status-pill warn">prezzo personalizzato</span>{% endif %}
-          {% if n.building and j.skill_status == 'missing' %}<span class="status-pill missing has-tip" tabindex="0" data-tip="Nessun personaggio ha le skill:&#10;{% for r in j.skills %}{{ r.name }} {{ r.level }}&#10;{% endfor %}Dettagli nella tab Skill.">skill mancanti</span>{% endif %}
+          {% if not n.buildable %}<span class="status-pill">{{ _("materiale di base") }}</span>{% endif %}
+          {% if n.activity == 'reaction' %}<span class="status-pill">{{ _("reazione") }}</span>{% endif %}
+          {% if n.price_override is not none %}<span class="status-pill warn">{{ _("prezzo personalizzato") }}</span>{% endif %}
+          {% if n.building and j.skill_status == 'missing' %}<span class="status-pill missing has-tip" tabindex="0" data-tip="{{ _('Nessun personaggio ha le skill:') }}&#10;{% for r in j.skills %}{{ r.name }} {{ r.level }}&#10;{% endfor %}{{ _('Dettagli nella tab Skill.') }}">{{ _("skill mancanti") }}</span>{% endif %}
         </div></div>
     </div>
-    <div class="bnode-stat"><div class="k">Quantità</div><div class="v">{{ '{:,}'.format(n.quantity) }}</div></div>
-    <div class="bnode-stat"><div class="k">{{ 'Costo unitario' if n.building else 'Prezzo unitario' }}</div><div class="v">{{ n.unit_cost|isk }}</div></div>
-    <div class="bnode-stat"><div class="k">{{ 'Costo build' if n.building else 'Costo acquisto' }}</div><div class="v">{{ n.cost|isk }}</div></div>
+    <div class="bnode-stat"><div class="k">{{ _("Quantità") }}</div><div class="v">{{ '{:,}'.format(n.quantity) }}</div></div>
+    <div class="bnode-stat"><div class="k">{{ _('Costo unitario') if n.building else _('Prezzo unitario') }}</div><div class="v">{{ n.unit_cost|isk }}</div></div>
+    <div class="bnode-stat"><div class="k">{{ _('Costo build') if n.building else _('Costo acquisto') }}</div><div class="v">{{ n.cost|isk }}</div></div>
     <div class="bnode-stat"><div class="k">Install</div><div class="v">{{ n.install|isk if n.building else '—' }}</div></div>
     <div class="bnode-stat"><div class="k">BPC</div><div class="v">{{ n.bpc|isk if n.building and n.bpc else '—' }}</div></div>
-    <div class="bnode-stat"><div class="k">Tempo</div><div class="v"{% if n.building %} title="{% if j.result.batches|length > 1 %}{{ 'tutti i job in sequenza sul BPO' if j.result.sequential else 'un job, le copie in parallelo' }}{% else %}un job{% endif %}"{% endif %}>{{ j.result.time if n.building else '—' }}</div></div>
-    {% if n.is_root %}<div class="bnode-stat"><div class="k">Profitto</div><div class="v {{ 'pos' if n.profit > 0 else 'neg' }}">{{ n.profit|isk }}</div></div>{% endif %}
+    <div class="bnode-stat"><div class="k">{{ _("Tempo") }}</div><div class="v"{% if n.building %} title="{% if j.result.batches|length > 1 %}{{ _('tutti i job in sequenza sul BPO') if j.result.sequential else _('un job, le copie in parallelo') }}{% else %}{{ _('un job') }}{% endif %}"{% endif %}>{{ j.result.time if n.building else '—' }}</div></div>
+    {% if n.is_root %}<div class="bnode-stat"><div class="k">{{ _("Profitto") }}</div><div class="v {{ 'pos' if n.profit > 0 else 'neg' }}">{{ n.profit|isk }}</div></div>{% endif %}
 
     <div class="bnode-controls">
       {% if n.building %}
       <form method="post" action="/industria/progetti/{{ project.id }}/nodi/{{ n.type_id }}" class="bnode-form">
         <label>ME<input type="number" name="me" min="0" max="10" value="{{ j.me }}"></label>
         <label>TE<input type="number" name="te" min="0" max="20" value="{{ j.te }}"></label>
-        {% if n.activity != 'reaction' %}<label title="BPO: run illimitate, ogni job al massimo 30 giorni. BPC: un job per copia, con le run della copia.">Blueprint<select name="source">
+        {% if n.activity != 'reaction' %}<label title="{{ _('BPO: run illimitate, ogni job al massimo 30 giorni. BPC: un job per copia, con le run della copia.') }}">{{ _("Blueprint") }}<select name="source">
           <option value="bpo" {{ 'selected' if j.source == 'bpo' }}>BPO</option>
           <option value="bpc" {{ 'selected' if j.source == 'bpc' }}>BPC</option></select></label>
-        <label title="Run massime di ogni BPC{{ ' (al massimo ' ~ j.max_runs ~ ' per questo blueprint)' if j.max_runs }}; vale solo con BPC">Run per BPC<input type="number" name="batch" min="1"{% if j.max_runs %} max="{{ j.max_runs }}"{% endif %} value="{{ n.batch_runs or '' }}" placeholder="{{ j.bpc_runs or j.max_runs or '' }}"></label>{% endif %}
+        <label title="{{ _('Run massime di ogni BPC') }}{{ _(' (al massimo {n} per questo blueprint)', n=j.max_runs) if j.max_runs }}; {{ _('vale solo con BPC') }}">{{ _("Run per BPC") }}<input type="number" name="batch" min="1"{% if j.max_runs %} max="{{ j.max_runs }}"{% endif %} value="{{ n.batch_runs or '' }}" placeholder="{{ j.bpc_runs or j.max_runs or '' }}"></label>{% endif %}
         <label>BPC ISK/run<input type="text" name="bpc" value="{{ '%.0f'|format(n.bpc_isk_run) if n.bpc_isk_run else '' }}" placeholder="0"></label>
-        {% if n.is_root %}<label>Prezzo vendita<input type="text" name="price" value="{{ '%.0f'|format(n.price_override) if n.price_override is not none else '' }}" placeholder="{{ '%.0f'|format(n.price) }}"></label>{% endif %}
-        <label class="wide">Struttura <span class="has-tip info" data-tip="{{ j.facility_name or 'Stazione NPC' }}: {{ j.facility_reason }}" tabindex="0">ⓘ</span><select name="facility" title="{{ j.facility_reason }}">
-          <option value="">auto: {{ j.facility_name or 'stazione NPC' }}</option>
+        {% if n.is_root %}<label>{{ _("Prezzo vendita") }}<input type="text" name="price" value="{{ '%.0f'|format(n.price_override) if n.price_override is not none else '' }}" placeholder="{{ '%.0f'|format(n.price) }}"></label>{% endif %}
+        <label class="wide">{{ _("Struttura") }} <span class="has-tip info" data-tip="{{ j.facility_name or _('Stazione NPC') }}: {{ j.facility_reason }}" tabindex="0">ⓘ</span><select name="facility" title="{{ j.facility_reason }}">
+          <option value="">auto: {{ j.facility_name or _('stazione NPC') }}</option>
           {% for f in facilities %}<option {{ 'selected' if n.facility_choice and f.name|lower == n.facility_choice|lower }}>{{ f.name }}</option>{% endfor %}</select></label>
-        <button type="submit" class="ghost">Salva</button>
+        <button type="submit" class="ghost">{{ _("Salva") }}</button>
       </form>
-      <div class="muted small">{% set b = j.result.batches %}{% if j.source == 'bpc' %}{{ b|length }} BPC da {{ j.bpc_runs }} run{% if b|length > 1 %} ({{ b|join(' + ') }}){% endif %} · {{ j.result.time }}{{ ' a job, in parallelo' if b|length > 1 }}{% else %}{% if b|length > 1 %}{{ b|length }} job in sequenza ({{ b|join(' + ') }} run){% else %}{{ j.runs }} run{% endif %} · max {{ '{:,}'.format(j.result.batch) }} run/job (30 giorni) · {{ j.result.time }}{{ ' in totale' if b|length > 1 }}{% endif %} · <span class="has-tip" data-tip="{{ j.facility_reason }}" tabindex="0">{{ j.facility_name or 'stazione NPC' }}{{ ' (auto)' if not n.facility_choice }}</span> · {{ j.me_source }}</div>
+      <div class="muted small">{% set b = j.result.batches %}{% if j.source == 'bpc' %}{{ _("{n} BPC da {r} run", n=b|length, r=j.bpc_runs) }}{% if b|length > 1 %} ({{ b|join(' + ') }}){% endif %} · {{ j.result.time }}{{ _(' a job, in parallelo') if b|length > 1 }}{% else %}{% if b|length > 1 %}{{ _("{n} job in sequenza ({b} run)", n=b|length, b=b|join(' + ')) }}{% else %}{{ j.runs }} run{% endif %} · {{ _("max {n} run/job (30 giorni)", n='{:,}'.format(j.result.batch)) }} · {{ j.result.time }}{{ _(' in totale') if b|length > 1 }}{% endif %} · <span class="has-tip" data-tip="{{ j.facility_reason }}" tabindex="0">{{ j.facility_name or _('stazione NPC') }}{{ ' (auto)' if not n.facility_choice }}</span> · {{ j.me_source }}</div>
       {% elif n.buildable or not n.is_root %}
       <form method="post" action="/industria/progetti/{{ project.id }}/nodi/{{ n.type_id }}" class="bnode-form">
-        <label>Prezzo unitario<input type="text" name="price" value="{{ '%.2f'|format(n.price_override) if n.price_override is not none else '' }}" placeholder="{{ '%.2f'|format(n.price) }}"></label>
-        <button type="submit" class="ghost">Salva</button>
+        <label>{{ _("Prezzo unitario") }}<input type="text" name="price" value="{{ '%.2f'|format(n.price_override) if n.price_override is not none else '' }}" placeholder="{{ '%.2f'|format(n.price) }}"></label>
+        <button type="submit" class="ghost">{{ _("Salva") }}</button>
       </form>
       {% endif %}
     </div>
 
     <div class="bnode-actions">
       {% if n.building and not n.is_root %}
-        <form method="post" action="/industria/progetti/{{ project.id }}/nodi/{{ n.type_id }}"><button name="action" value="buy" class="building-btn" title="Clic per comprarlo invece">✓ Costruisco</button></form>
+        <form method="post" action="/industria/progetti/{{ project.id }}/nodi/{{ n.type_id }}"><button name="action" value="buy" class="building-btn" title="{{ _('Clic per comprarlo invece') }}">✓ {{ _("Costruisco") }}</button></form>
       {% elif n.buildable and not n.is_root %}
-        <form method="post" action="/industria/progetti/{{ project.id }}/nodi/{{ n.type_id }}"><button name="action" value="build" class="ghost">Costruisci invece</button></form>
+        <form method="post" action="/industria/progetti/{{ project.id }}/nodi/{{ n.type_id }}"><button name="action" value="build" class="ghost">{{ _("Costruisci invece") }}</button></form>
       {% endif %}
       {% if n.building and n.children|selectattr('buildable')|list %}
-        <form method="post" action="/industria/progetti/{{ project.id }}/nodi/{{ n.type_id }}"><button name="action" value="subs" class="ghost">↧ Costruisci tutti i sotto</button></form>
+        <form method="post" action="/industria/progetti/{{ project.id }}/nodi/{{ n.type_id }}"><button name="action" value="subs" class="ghost">↧ {{ _("Costruisci tutti i sotto") }}</button></form>
       {% endif %}
       {% if n.choice is not none or n.price_override is not none or n.facility_choice %}
-        <form method="post" action="/industria/progetti/{{ project.id }}/nodi/{{ n.type_id }}"><button name="action" value="reset" class="ghost small" title="Torna alle impostazioni del progetto">Ripristina</button></form>
+        <form method="post" action="/industria/progetti/{{ project.id }}/nodi/{{ n.type_id }}"><button name="action" value="reset" class="ghost small" title="{{ _('Torna alle impostazioni del progetto') }}">{{ _("Ripristina") }}</button></form>
       {% endif %}
     </div>
   </div>

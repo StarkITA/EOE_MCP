@@ -11,10 +11,12 @@ characters are left out too (see queries.py).
 
 from __future__ import annotations
 
+from dashboard.i18n import N_
+
 # Order = display order and fixed color slot (never re-ordered by rank).
 CATEGORIES: list[str] = [
-    "Ratting", "Mercato", "Missioni", "Mining", "Industria",
-    "Contratti", "Trasferimenti", "Altro",
+    N_("Ratting"), N_("Mercato"), N_("Missioni"), N_("Mining"), N_("Industria"),
+    N_("Contratti"), N_("Trasferimenti"), N_("Altro"),
 ]
 
 CATEGORY_COLORS: dict[str, str] = {
@@ -86,7 +88,7 @@ _LOOKUP: dict[str, str] = {
 def categorize(ref_type: str) -> str:
     """Activity for a journal ref_type ("Neutro" for escrow/deposits)."""
     if ref_type in NEUTRAL:
-        return "Neutro"
+        return N_("Neutro")
     return _LOOKUP.get(ref_type, "Altro")
 
 

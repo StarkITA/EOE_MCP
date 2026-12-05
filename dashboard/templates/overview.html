@@ -1,14 +1,14 @@
 {% extends "base.html" %}
 {% from "_filters.html" import month_select %}
-{% block title %}Panoramica · EVE Dashboard{% endblock %}
+{% block title %}{{ _("Panoramica") }} · EVE Dashboard{% endblock %}
 {% block content %}
 {% set t = ov.total %}
 {% set w_wallet = wealth.values()|sum(attribute='wallet') %}
 {% set w_assets = wealth.values()|sum(attribute='assets') %}
 <div class="head">
   <div>
-    <h1>Panoramica</h1>
-    <div class="sub">Entrate di tutti i personaggi · <b>{{ ym|month_label }}</b></div>
+    <h1>{{ _("Panoramica") }}</h1>
+    <div class="sub">{{ _("Entrate di tutti i personaggi") }} · <b>{{ ym|month_label }}</b></div>
   </div>
   <form class="filters" method="get">
     <input type="hidden" name="tab" value="{{ tab }}">
@@ -17,22 +17,22 @@
 </div>
 
 <div class="grid g3" style="margin-bottom:18px">
-  <div class="tile"><div class="k">Patrimonio stimato</div><div class="v accent">{{ (w_wallet + w_assets)|isk }} ISK</div><div class="s">wallet + asset, {{ wealth|length }} personaggi</div></div>
-  <div class="tile"><div class="k">Wallet totale</div><div class="v">{{ w_wallet|isk }} ISK</div><div class="s">ultimo saldo sincronizzato</div></div>
-  <div class="tile"><div class="k">Valore asset</div><div class="v">{{ w_assets|isk }} ISK</div><div class="s">{{ price_settings.label }}</div></div>
+  <div class="tile"><div class="k">{{ _("Patrimonio stimato") }}</div><div class="v accent">{{ (w_wallet + w_assets)|isk }} ISK</div><div class="s">{{ _("wallet + asset, {n} personaggi", n=wealth|length) }}</div></div>
+  <div class="tile"><div class="k">{{ _("Wallet totale") }}</div><div class="v">{{ w_wallet|isk }} ISK</div><div class="s">{{ _("ultimo saldo sincronizzato") }}</div></div>
+  <div class="tile"><div class="k">{{ _("Valore asset") }}</div><div class="v">{{ w_assets|isk }} ISK</div><div class="s">{{ price_settings.label }}</div></div>
 </div>
 
 <nav class="tabs">
-  {% for tb in tabs %}<a href="?month={{ ym }}&tab={{ tb }}" class="{{ 'on' if tb == tab }}">{{ tb }}</a>{% endfor %}
+  {% for tb in tabs %}<a href="?month={{ ym }}&tab={{ tb }}" class="{{ 'on' if tb == tab }}">{{ cat_label(tb) }}</a>{% endfor %}
 </nav>
 
 {% include "_activity.html" %}
 
 {% if tab == 'Tutto' %}
 <section class="panel">
-  <h2>Patrimonio · ultimi 90 giorni</h2>
-  <div><span class="key"><span class="sw" style="background:#d28e05"></span>Totale</span><span class="key"><span class="sw" style="background:#338ced"></span>Wallet</span><span class="key"><span class="sw" style="background:#00a888"></span>Asset</span></div>
-  {{ charts.lines(wealth_series, [('total', 'Totale', '#d28e05'), ('wallet', 'Wallet', '#338ced'), ('assets', 'Asset', '#00a888')])|safe }}
+  <h2>{{ _("Patrimonio · ultimi 90 giorni") }}</h2>
+  <div><span class="key"><span class="sw" style="background:#d28e05"></span>{{ _("Totale") }}</span><span class="key"><span class="sw" style="background:#338ced"></span>Wallet</span><span class="key"><span class="sw" style="background:#00a888"></span>{{ _("Asset") }}</span></div>
+  {{ charts.lines(wealth_series, [('total', _('Totale'), '#d28e05'), ('wallet', 'Wallet', '#338ced'), ('assets', _('Asset'), '#00a888')])|safe }}
 </section>
 {% endif %}
 {% endblock %}

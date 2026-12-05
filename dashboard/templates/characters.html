@@ -1,15 +1,15 @@
 {% extends "base.html" %}
-{% block title %}Personaggi · EVE Dashboard{% endblock %}
+{% block title %}{{ _("Personaggi") }} · EVE Dashboard{% endblock %}
 {% block content %}
 <div class="head">
-  <div><h1>Personaggi</h1><div class="sub">{{ chars|length }} collegati · gli stessi del server MCP</div></div>
+  <div><h1>{{ _("Personaggi") }}</h1><div class="sub">{{ _("{n} collegati · gli stessi del server MCP", n=chars|length) }}</div></div>
   <div class="filters">
-    <form method="post" action="/sync"><input type="hidden" name="next" value="/personaggi"><button class="ghost" type="submit">Sincronizza tutti ora</button></form>
-    <form method="post" action="/personaggi/aggiungi" data-sync><button type="submit">+ Aggiungi personaggio</button></form>
+    <form method="post" action="/sync"><input type="hidden" name="next" value="/personaggi"><button class="ghost" type="submit">{{ _("Sincronizza tutti ora") }}</button></form>
+    <form method="post" action="/personaggi/aggiungi" data-sync><button type="submit">+ {{ _("Aggiungi personaggio") }}</button></form>
   </div>
 </div>
-{% if added %}<div class="notice">Personaggio collegato: il primo sync parte subito, i dati arrivano in qualche minuto.</div>{% endif %}
-{% if running %}<div class="notice">Sync in corso dalle {{ running.strftime('%H:%M:%S') }} UTC…</div>{% endif %}
+{% if added %}<div class="notice">{{ _("Personaggio collegato: il primo sync parte subito, i dati arrivano in qualche minuto.") }}</div>{% endif %}
+{% if running %}<div class="notice">{{ _("Sync in corso dalle {t} UTC…", t=running.strftime('%H:%M:%S')) }}</div>{% endif %}
 
 <div class="chars">
 {% for c in chars %}
@@ -23,27 +23,27 @@
       <div>
         <div class="char-name">{{ c.name }}</div>
         <div class="meta">{{ c.corporation_name or '' }}{% if c.alliance_name %} · {{ c.alliance_name }}{% endif %}</div>
-        <div class="meta">Wallet <b>{{ (w.wallet or 0)|isk }}</b> · Asset <b>{{ (w.assets or 0)|isk }}</b></div>
+        <div class="meta">Wallet <b>{{ (w.wallet or 0)|isk }}</b> · {{ _("Asset") }} <b>{{ (w.assets or 0)|isk }}</b></div>
       </div>
     </div>
-    {% if missing %}<div class="notice err small" style="margin:12px 0 0">Mancano {{ missing|length }} scope (es. <code>{{ (missing|list)[0] }}</code>): ricollega con “Aggiungi personaggio”.</div>{% endif %}
+    {% if missing %}<div class="notice err small" style="margin:12px 0 0">{{ _("Mancano {n} scope (es. {s}): ricollega con “Aggiungi personaggio”.", n=missing|length, s=(missing|list)[0]) }}</div>{% endif %}
     <ul class="status">
       {% for ds in datasets %}{% set s = st.get(ds.name) %}
-      <li><span class="{{ 'st-err' if s and s.last_error else ('st-ok' if s and s.last_ok else 'st-wait') }}">{{ ds.label }}</span>
+      <li><span class="{{ 'st-err' if s and s.last_error else ('st-ok' if s and s.last_ok else 'st-wait') }}">{{ _(ds.label) }}</span>
         {% if s and s.last_error %}<span class="err" title="{{ s.last_error }}">{{ s.last_error[:60] }}</span>
-        {% elif s and s.last_ok %}<span class="muted">{{ s.last_ok[11:16] }} UTC · prossimo {{ (s.next_due or '')[11:16] }}</span>
-        {% else %}<span class="muted">in attesa</span>{% endif %}</li>
+        {% elif s and s.last_ok %}<span class="muted">{{ s.last_ok[11:16] }} UTC · {{ _("prossimo") }} {{ (s.next_due or '')[11:16] }}</span>
+        {% else %}<span class="muted">{{ _("in attesa") }}</span>{% endif %}</li>
       {% endfor %}
     </ul>
     <div class="actions">
-      <form method="post" action="/sync"><input type="hidden" name="char" value="{{ c.character_id }}"><input type="hidden" name="next" value="/personaggi"><button class="ghost" type="submit">Sincronizza</button></form>
+      <form method="post" action="/sync"><input type="hidden" name="char" value="{{ c.character_id }}"><input type="hidden" name="next" value="/personaggi"><button class="ghost" type="submit">{{ _("Sincronizza") }}</button></form>
       {% if c.character_id != user.character_id %}
-      <form method="post" action="/personaggi/{{ c.character_id }}/rimuovi" onsubmit="return confirm('Scollegare questo personaggio? Il token viene tolto anche dal server MCP; lo storico resta nel database.')"><button class="danger" type="submit">Scollega</button></form>
+      <form method="post" action="/personaggi/{{ c.character_id }}/rimuovi" data-confirm="{{ _('Scollegare questo personaggio? Il token viene tolto anche dal server MCP; lo storico resta nel database.') }}"><button class="danger" type="submit">{{ _("Scollega") }}</button></form>
       {% endif %}
     </div>
   </div>
 {% else %}
-  <p class="muted">Nessun personaggio sincronizzato ancora: il primo sync parte entro un minuto.</p>
+  <p class="muted">{{ _("Nessun personaggio sincronizzato ancora: il primo sync parte entro un minuto.") }}</p>
 {% endfor %}
 </div>
 {% endblock %}

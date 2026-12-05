@@ -22,6 +22,8 @@ from eve_esi.facilities import STRUCTURE_TYPES, FacilityProfile
 from eve_esi.industry_calc import SCC_SURCHARGE, _rig_bonuses, material_quantity
 from eve_esi.sde import SDE
 
+from dashboard.i18n import t
+
 LEVEL_DURATION = [0, 105, 250, 595, 1414, 3360, 8000, 19000, 45255, 107700, 256000]
 MAX_ME = 10
 SCIENCE_HULLS = {"raitaru", "azbel", "sotiyo"}
@@ -138,7 +140,7 @@ def analyse_me(sde: SDE, blueprint_type_id: int, current_me: int, *,
     bp = sde.get_blueprint(blueprint_type_id)
     if bp is None or bp["activity"] != "manufacturing":
         a = Analysis(blueprint_type_id, 0, current_me, 0, 0)
-        a.error = "Non è un blueprint di manufacture."
+        a.error = t("Non è un blueprint di manufacture.")
         return a
     acts = bp["activities"]
     materials = acts["manufacturing"].get("materials", [])
@@ -202,12 +204,12 @@ def analyse_me(sde: SDE, blueprint_type_id: int, current_me: int, *,
             still_worth = False
 
     if current_me >= MAX_ME:
-        a.recommended, a.reason = MAX_ME, "Già al massimo."
+        a.recommended, a.reason = MAX_ME, t("Già al massimo.")
     elif a.recommended == current_me:
         first = a.levels[0]
-        a.reason = ("Già alla ME conveniente: il prossimo livello non si ripaga "
-                    f"su {runs} run" if first.net <= 0 else
-                    "Già alla ME conveniente: il prossimo livello rende meno del minimo ISK/ora")
+        a.reason = (t("Già alla ME conveniente: il prossimo livello non si ripaga su {runs} run",
+                      runs=runs) if first.net <= 0 else
+                    t("Già alla ME conveniente: il prossimo livello rende meno del minimo ISK/ora"))
     else:
-        a.reason = f"Conviene arrivare a ME {a.recommended}"
+        a.reason = t("Conviene arrivare a ME {me}", me=a.recommended)
     return a
