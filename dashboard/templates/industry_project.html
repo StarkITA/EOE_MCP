@@ -69,10 +69,13 @@
 </div>
 
 <nav class="tabs subtabs" id="vista">
-  <a href="/industria/progetti/{{ project.id }}#vista" class="{{ 'on' if tab != 'skill' }}">{{ _('Produzione') }}</a>
+  <a href="/industria/progetti/{{ project.id }}#vista" class="{{ 'on' if tab not in ('skill', 'costi') }}">{{ _('Produzione') }}</a>
   <a href="/industria/progetti/{{ project.id }}?tab=skill#vista" class="{{ 'on' if tab == 'skill' }}">{{ _('Skill') }}{% if plan.skill_missing %} <span class="status-pill missing">{{ plan.skill_missing }}</span>{% endif %}</a>
+  <a href="/industria/progetti/{{ project.id }}?tab=costi#vista" class="{{ 'on' if tab == 'costi' }}">{{ _('Costi reali') }}{% if project.closed_at %} <span class="status-pill ok">{{ _('concluso') }}</span>{% elif project.started_at %} <span class="status-pill">{{ _('in corso') }}</span>{% endif %}</a>
 </nav>
-{% if tab == 'skill' %}
+{% if tab == 'costi' %}
+{% include "_real_costs.html" %}
+{% elif tab == 'skill' %}
 <section class="panel">
   <h2>{{ _('Skill necessarie') }}</h2>
   {% if not plan.skills_known %}
@@ -101,7 +104,7 @@
   <p class="muted small">{{ _('Struttura "auto": se nel progetto hai scelto una struttura per manufacture o reazioni uso quella; altrimenti, tra le strutture salvate che possono fare il job, quella che lo rende più economico (costo dei materiali dopo i bonus ME di scafo e rig, più install con indice di costo del sistema, tasse e SCC). Passa il mouse su ⓘ per vedere il confronto. Titan e supercarrier vanno solo sulle strutture con il flag "cantiere supercapital". Skill a livello 5; i costi dei componenti costruiti salgono fino al prodotto finale.') }}</p>
 </section>
 {% endif %}
-
+{% if tab != 'costi' %}
 <section class="panel">
   <h2>Blueprint</h2>
   <div class="table-scroll"><table>
@@ -126,5 +129,6 @@
     {% for m in plan.raw %}<tr><td class="icon"><img src="{{ IMAGE_SERVER }}/types/{{ m.type_id }}/icon?size=32" alt="" loading="lazy"></td><td>{{ m.name }}{% if m.override %} <span class="status-pill warn">{{ _('personalizzato') }}</span>{% endif %}</td><td class="num">{{ '{:,}'.format(m.quantity) }}</td><td class="num"><form method="post" action="/industria/progetti/{{ project.id }}/nodi/{{ m.type_id }}" class="price-cell"><input type="text" name="price" inputmode="decimal" data-autosubmit="empty" aria-label="{{ _('Prezzo unitario manuale') }}" title="{{ _('Prezzo unitario a mano, salvato appena esci dal campo (anche 2,5m o 800k). Vuoto = prezzo di mercato.') }}" value="{{ '%.2f'|format(m.unit_price) if m.override else '' }}" placeholder="{{ m.market_price|isk }}">{% if m.override %}<button name="action" value="clear_price" class="ghost small" title="{{ _('Torna al prezzo di mercato ({p})', p=m.market_price|isk) }}">✕</button>{% endif %}</form></td><td class="num">{{ m.value|isk }}</td></tr>{% endfor %}
   </table></div>
 </section>
+{% endif %}
 {% endif %}
 {% endblock %}

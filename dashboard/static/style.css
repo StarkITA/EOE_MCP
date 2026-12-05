@@ -260,3 +260,8 @@ body.loading, body.loading * { cursor: progress !important; }
 .tile .v.small-v { font-size: 20px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .contract-box { margin-top: 4px; padding: 6px 8px; border-left: 2px solid var(--line); font-size: 12px; color: var(--text); }
 td.warn { color: var(--warn); }
+.costs-bar { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; margin-bottom: 14px; }
+.costs-bar form { margin: 0; }
+.costs-bar .transport { margin-left: auto; }
+.costs-bar .transport input { width: 110px; }
+.manual-cost { flex-wrap: wrap; }
