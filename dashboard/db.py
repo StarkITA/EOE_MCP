@@ -198,6 +198,32 @@ CREATE TABLE IF NOT EXISTS project_nodes (     -- per-component choices in a pro
     PRIMARY KEY (project_id, type_id)
 );
 
+-- Personal industry jobs from ESI (include_completed=true). ESI forgets
+-- completed jobs after about 90 days: rows stay here as the cost history.
+CREATE TABLE IF NOT EXISTS industry_jobs (
+    job_id           INTEGER PRIMARY KEY,
+    character_id     INTEGER NOT NULL,        -- character whose list returned it
+    installer_id     INTEGER,
+    activity_id      INTEGER NOT NULL,        -- 1 manufacturing, 9/11 reaction, 3/4 research, 5 copy, 8 invention
+    blueprint_id     INTEGER,
+    blueprint_type_id INTEGER,
+    product_type_id  INTEGER,
+    runs             INTEGER,
+    licensed_runs    INTEGER,
+    successful_runs  INTEGER,
+    cost             REAL,                    -- install cost charged by ESI
+    status           TEXT,                    -- active, paused, ready, delivered, cancelled, reverted
+    facility_id      INTEGER,
+    station_id       INTEGER,
+    output_location_id INTEGER,
+    start_date       TEXT,
+    end_date         TEXT,
+    completed_date   TEXT,
+    probability      REAL
+);
+CREATE INDEX IF NOT EXISTS industry_jobs_product ON industry_jobs(product_type_id);
+CREATE INDEX IF NOT EXISTS industry_jobs_start ON industry_jobs(start_date);
+
 CREATE TABLE IF NOT EXISTS snapshots (
     character_id     INTEGER NOT NULL,
     date             TEXT NOT NULL,           -- YYYY-MM-DD, last value of the day

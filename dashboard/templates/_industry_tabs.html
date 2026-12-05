@@ -2,5 +2,6 @@
   <a href="/industria/progetti" class="{{ 'on' if section == 'progetti' }}">{{ _("Progetti") }}</a>
   <a href="/industria/strutture" class="{{ 'on' if section == 'strutture' }}">{{ _("Strutture") }}</a>
   <a href="/industria/blueprint" class="{{ 'on' if section == 'blueprint' }}">{{ _("Blueprint") }}</a>
+  <a href="/industria/job" class="{{ 'on' if section == 'job' }}">{{ _("Job") }}</a>
 </nav>
 {% if sde_error %}<div class="notice err">{{ _("SDE non disponibile: {e}. Viene scaricato al primo uso (serve accesso a sde.evetech.net); i calcoli lo richiedono.", e=sde_error) }}</div>{% endif %}

@@ -1,0 +1,52 @@
+{% extends "base.html" %}
+{% from "_filters.html" import char_select %}
+{% block title %}{{ _("Job") }} · {{ _("Industria") }}{% endblock %}
+{% block content %}
+<div class="head"><div><h1>{{ _("Industria") }}</h1><div class="sub">{{ _("Job industriali dei tuoi personaggi, anche quelli conclusi") }}</div></div>
+  <form class="filters" method="get">
+    {{ char_select(chars, char) }}
+    <select name="state" aria-label="{{ _('Stato') }}">
+      <option value="">{{ _("Tutti gli stati") }}</option>
+      <option value="open" {{ 'selected' if state == 'open' }}>{{ _("Aperti (in corso o pronti)") }}</option>
+      <option value="ready" {{ 'selected' if state == 'ready' }}>{{ _("Pronti da consegnare") }}</option>
+      <option value="delivered" {{ 'selected' if state == 'delivered' }}>{{ _("Consegnati") }}</option>
+      <option value="cancelled" {{ 'selected' if state == 'cancelled' }}>{{ _("Annullati") }}</option>
+    </select>
+    <select name="activity" aria-label="{{ _('Attività') }}">
+      <option value="">{{ _("Tutte le attività") }}</option>
+      {% for k, label in activities %}<option value="{{ k }}" {{ 'selected' if activity == k }}>{{ label }}</option>{% endfor %}
+    </select>
+    <input type="search" name="q" value="{{ q }}" placeholder="{{ _('Cerca prodotto…') }}">
+    <button type="submit">{{ _("Filtra") }}</button>
+  </form>
+</div>
+{% include "_industry_tabs.html" %}
+<div class="grid g4">
+  <div class="tile"><div class="k">{{ _("Job") }}</div><div class="v">{{ jobs.total }}</div><div class="s">{{ _("con i filtri scelti") }}</div></div>
+  <div class="tile"><div class="k">{{ _("Aperti") }}</div><div class="v accent">{{ jobs.open }}</div><div class="s">{{ _("{n} pronti da consegnare", n=jobs.ready) }}</div></div>
+  <div class="tile"><div class="k">{{ _("Costo di installazione") }}</div><div class="v">{{ jobs.cost|isk }} ISK</div><div class="s">{{ _("come lo riporta ESI") }}</div></div>
+  <div class="tile"><div class="k">{{ _("Addebitato nel journal") }}</div><div class="v">{{ jobs.charged|isk }} ISK</div><div class="s">{{ _("voci del wallet collegate ai job") }}</div></div>
+</div>
+<section class="panel">
+  <div class="table-scroll"><table>
+    <tr><th></th><th>{{ _("Prodotto") }}</th><th>{{ _("Attività") }}</th><th class="num">Run</th><th>{{ _("Stato") }}</th><th>{{ _("Personaggio") }}</th><th>{{ _("Struttura") }}</th><th>{{ _("Inizio") }}</th><th>{{ _("Fine") }}</th><th class="num">{{ _("Costo") }}</th><th class="num">{{ _("Journal") }}</th></tr>
+    {% for j in jobs.rows %}{% set pid = j.product_type_id or j.blueprint_type_id %}
+    <tr>
+      <td class="icon">{% if pid %}<img src="{{ IMAGE_SERVER }}/types/{{ pid }}/icon?size=32" alt="" loading="lazy">{% endif %}</td>
+      <td>{{ j.product_name }}</td>
+      <td class="muted">{{ j.activity }}</td>
+      <td class="num">{{ '{:,}'.format(j.runs or 0) }}</td>
+      <td><span class="status-pill {{ 'ok' if j.state == 'delivered' else 'warn' if j.state == 'ready' else 'missing' if j.state in ('cancelled', 'reverted') else '' }}">{{ j.state_label }}</span></td>
+      <td>{{ j.character_name or '' }}</td>
+      <td class="small">{{ j.facility_name }}</td>
+      <td class="small">{{ (j.start_date or '')[:16]|replace('T', ' ') }}</td>
+      <td class="small">{{ (j.end_date or '')[:16]|replace('T', ' ') }}</td>
+      <td class="num">{{ j.cost|isk if j.cost is not none else '—' }}</td>
+      <td class="num{{ ' warn' if j.charged is not none and j.cost is not none and (j.charged - j.cost)|abs > 1 }}"{% if j.charged is not none and j.cost is not none and (j.charged - j.cost)|abs > 1 %} title="{{ _('Diverso dal costo ESI') }}"{% endif %}>{{ j.charged|isk if j.charged is not none else '—' }}</td>
+    </tr>
+    {% else %}<tr><td colspan="11" class="muted">{{ _("Nessun job (serve lo scope esi-industry.read_character_jobs.v1; i job arrivano al prossimo sync).") }}</td></tr>{% endfor %}
+  </table></div>
+  {% if jobs.total > jobs.rows|length %}<p class="muted small">{{ _("Mostrati i {n} più recenti.", n=jobs.rows|length) }}</p>{% endif %}
+  <p class="muted small">{{ _("ESI conserva i job conclusi per circa 90 giorni: la dashboard li salva a ogni sync, quindi lo storico qui parte dal primo sync con questo scope. La colonna Journal somma le voci del wallet che ESI collega al job, per confrontarle con il costo.") }}</p>
+</section>
+{% endblock %}

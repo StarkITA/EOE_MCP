@@ -27,7 +27,7 @@ SCOPES = [
     "esi-wallet.read_character_wallet.v1", "esi-assets.read_assets.v1",
     "esi-markets.read_character_orders.v1", "esi-industry.read_character_mining.v1",
     "esi-universe.read_structures.v1", "esi-characters.read_blueprints.v1",
-    "esi-skills.read_skills.v1",
+    "esi-skills.read_skills.v1", "esi-industry.read_character_jobs.v1",
 ]
 
 
@@ -92,6 +92,18 @@ class FakeClient(ESIClient):
             cid = int(path.split("/")[2])
             return {"skills": [{"skill_id": 3380, "active_skill_level": 5 if cid == MAIN else 2,
                                 "trained_skill_level": 5}], "total_sp": 1000}, exp
+        if path.endswith("/industry/jobs/"):
+            assert params == {"include_completed": "true"}
+            if cid == MAIN:
+                return [{"job_id": 7001, "installer_id": MAIN, "activity_id": 1,
+                         "blueprint_id": 900, "blueprint_type_id": 691, "product_type_id": 587,
+                         "runs": 5, "cost": 1_200_000.0, "status": "active",
+                         "facility_id": 60003760, "start_date": ts(3), "end_date": ts(1)},
+                        {"job_id": 7002, "installer_id": MAIN, "activity_id": 4,
+                         "blueprint_id": 900, "blueprint_type_id": 691, "runs": 1,
+                         "cost": 50_000.0, "status": "delivered", "facility_id": 60003760,
+                         "start_date": ts(6), "end_date": ts(5), "completed_date": ts(4)}], exp
+            return [], exp
         if path.endswith("/contracts/555/items/"):
             return [{"record_id": 1, "type_id": 34, "quantity": 2_000_000, "is_included": True},
                     {"record_id": 2, "type_id": 1230, "quantity": 10, "is_included": False}], exp
@@ -541,3 +553,39 @@ def test_overview_period_selector(web):
     assert client.get("/?period=range&from=nope&to=").status_code == 200
     page = client.get(f"/?period=range&from={d0}&to={d1}&tab=Ratting").text
     assert "period=range" in page
+
+
+def test_industry_jobs_sync_and_page(web, env):
+    from dashboard import industry as ind
+
+    client, exchanged = web
+    db = env["db"]
+    with db.connect() as conn:  # what the wallet charged for job 7001
+        conn.execute("INSERT INTO journal(id, character_id, date, ref_type, category, amount, "
+                     "context_id, context_id_type) VALUES (99, ?, ?, 'industry_job_tax', 'Industria', "
+                     "-1300000, 7001, 'industry_job_id')", (MAIN, ts(3)))
+    jobs = ind.industry_jobs(db)
+    assert jobs["total"] == 2 and jobs["open"] == 1 and jobs["ready"] == 1
+    j = {r["job_id"]: r for r in jobs["rows"]}
+    assert j[7001]["state"] == "ready" and j[7001]["charged"] == pytest.approx(1.3e6)
+    assert j[7002]["state"] == "delivered" and j[7002]["charged"] is None
+    assert ind.industry_jobs(db, state="delivered")["total"] == 1
+    assert ind.industry_jobs(db, activity=4)["rows"][0]["job_id"] == 7002
+    assert ind.job_state("active", "2030-01-01T00:00:00Z") == "active"
+
+    # a later sync where ESI forgot job 7002 keeps it in the history
+    class Forgetful:
+        character_id = MAIN
+
+        def get_with_headers(self, path, authenticated=True, params=None):
+            return [], {}
+    env["syncer"]._sync_industry_jobs(Forgetful(), MAIN)
+    assert db.scalar("SELECT COUNT(*) FROM industry_jobs") == 2
+
+    sso(client, exchanged, make_token(MAIN, "Main Pilot"))
+    page = client.get("/industria/job").text
+    assert "Ricerca ME" in page and "pronto" in page and "1.30 M" in page
+    assert "Diverso dal costo ESI" in page
+    assert "consegnato" in client.get("/industria/job?state=delivered").text
+    assert "pronto" not in client.get("/industria/job?state=delivered").text
+
