@@ -560,6 +560,8 @@ def create_app(
                     me, te = num("me", 0, 10), num("te", 0, 20)
                     batch = num("batch", 0, 1_000_000)
                     fields["batch_runs"] = int(batch) if batch else None
+                    if f.get("source") in ("bpo", "bpc", ""):
+                        fields["source"] = f.get("source") or None
                     fields.update(me=None if me is None else int(me),
                                   te=None if te is None else int(te),
                                   bpc_isk_run=num("bpc", 0, 1e15),

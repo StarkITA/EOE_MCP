@@ -7,6 +7,7 @@ import math
 import pytest
 from starlette.testclient import TestClient
 
+from eve_esi import industry_calc
 from eve_esi.facilities import FacilityProfile, FacilityStore, RigProfile
 
 from dashboard import industry as ind
@@ -410,7 +411,7 @@ def test_tree_buy_or_build_and_rollups(ienv, sde):
     assert {r["type_id"] for r in plan["raw"]} == {21027, 34}
 
     # Build the plates instead: their tritanium joins the bill of materials.
-    ind.set_node(db, pid, 21027, build=1, me=10, bpc_isk_run=1000)
+    ind.set_node(db, pid, 21027, build=1, me=10, bpc_isk_run=1000, source="bpc")
     plan = ind.build_plan(db, sde, ind.get_project(db, pid), facs, {})
     root = plan["tree"][0]
     plates = next(c for c in root["children"] if c["type_id"] == 21027)
@@ -530,7 +531,7 @@ def test_split_component_into_jobs(ienv, sde):
 
     one = ind.build_plan(db, sde, ind.get_project(db, pid), facs, {})
     assert plates(one).result["batches"] == [10] and plates(one).max_runs == 100
-    ind.set_node(db, pid, 21027, batch_runs=3)
+    ind.set_node(db, pid, 21027, batch_runs=3, source="bpc")
     split = ind.build_plan(db, sde, ind.get_project(db, pid), facs, {})
     job = plates(split)
     assert job.batch == 3 and job.result["batches"] == [3, 3, 3, 1]
@@ -542,15 +543,37 @@ def test_split_component_into_jobs(ienv, sde):
     assert job.install == pytest.approx(plates(one).install)
 
 
-def test_jobs_capped_at_blueprint_max_runs(ienv, sde):
+def test_bpo_runs_unlimited_but_jobs_capped_at_30_days(ienv, sde):
     db = ienv["db"]
     pid = ind.create_project(db, "Rifters", None, None, False, False)
-    ind.add_item(db, pid, 587, 400)  # Rifter Blueprint: max 300 runs per job
-    plan = ind.build_plan(db, sde, ind.get_project(db, pid), {}, {})
-    assert plan["jobs"][0].result["batches"] == [300, 100]
-    ind.set_node(db, pid, 587, batch_runs=1000)  # asking for more is capped too
-    plan = ind.build_plan(db, sde, ind.get_project(db, pid), {}, {})
-    assert plan["jobs"][0].result["batches"] == [300, 100]
+    ind.add_item(db, pid, 587, 400)  # more than maxProductionLimit (300): fine on a BPO
+    job = ind.build_plan(db, sde, ind.get_project(db, pid), {}, {})["jobs"][0]
+    assert job.source == "bpo" and job.result["batches"] == [400]
+    one = industry_calc.calculate_job(sde, 691, runs=1)["time_seconds"]
+    cap = math.ceil(ind.MAX_JOB_SECONDS / one)
+    pid2 = ind.create_project(db, "Many", None, None, False, False)
+    ind.add_item(db, pid2, 587, cap * 2 + 5)
+    job = ind.build_plan(db, sde, ind.get_project(db, pid2), {}, {})["jobs"][0]
+    assert job.result["batches"] == [cap, cap, 5] and job.result["sequential"]
+    # Jobs on one BPO run one after another.
+    assert job.result["time_seconds"] > 2 * ind.MAX_JOB_SECONDS - 2 * one
+
+
+def test_bpc_runs_per_copy_capped_at_blueprint_max_runs(ienv, sde):
+    db = ienv["db"]
+    pid = ind.create_project(db, "Rifters", None, None, False, False)
+    ind.add_item(db, pid, 587, 400)
+    ind.set_node(db, pid, 587, source="bpc", batch_runs=1000, bpc_isk_run=10)
+    job = ind.build_plan(db, sde, ind.get_project(db, pid), {}, {})["jobs"][0]
+    assert job.bpc_runs == 300 and job.result["batches"] == [300, 100]
+    assert job.bpc_cost == 4000
+    ind.set_node(db, pid, 587, batch_runs=50)
+    job = ind.build_plan(db, sde, ind.get_project(db, pid), {}, {})["jobs"][0]
+    assert job.result["batches"] == [50] * 8 and not job.result["sequential"]
+    # Switching back to the BPO: no copies, no BPC cost.
+    ind.set_node(db, pid, 587, source="bpo")
+    job = ind.build_plan(db, sde, ind.get_project(db, pid), {}, {})["jobs"][0]
+    assert job.result["batches"] == [400] and job.bpc_cost == 0
 
 
 def test_batch_route_and_tree_controls(iweb, ienv):
@@ -560,13 +583,19 @@ def test_batch_route_and_tree_controls(iweb, ienv):
     pid = ind.create_project(db, "Titan", None, None, False, False)
     ind.add_item(db, pid, 671, 1)
     ind.set_node(db, pid, 21027, build=1)
-    client.post(f"/industria/progetti/{pid}/nodi/21027", data={"me": "", "te": "", "batch": "4"})
-    assert ind.node_options(db, pid)[21027]["batch_runs"] == 4
+    client.post(f"/industria/progetti/{pid}/nodi/21027",
+                data={"me": "", "te": "", "batch": "4", "source": "bpc"})
+    o = ind.node_options(db, pid)[21027]
+    assert (o["batch_runs"], o["source"]) == (4, "bpc")
     page = client.get(f"/industria/progetti/{pid}").text
-    assert "3 job (4 + 4 + 2 run)" in page and "max 100/job" in page
+    assert "3 BPC da 4 run (4 + 4 + 2)" in page
     assert 'class="bnode-toggle"' in page and 'data-tree="collapse"' in page
-    client.post(f"/industria/progetti/{pid}/nodi/21027", data={"me": "", "te": "", "batch": ""})
-    assert ind.node_options(db, pid)[21027]["batch_runs"] is None
+    client.post(f"/industria/progetti/{pid}/nodi/21027",
+                data={"me": "", "te": "", "batch": "", "source": "bpo"})
+    o = ind.node_options(db, pid)[21027]
+    assert (o["batch_runs"], o["source"]) == (None, "bpo")
+    assert "max" in client.get(f"/industria/progetti/{pid}").text and "(30 giorni)" in \
+        client.get(f"/industria/progetti/{pid}").text
 
 
 def test_db_migration_adds_columns(tmp_path):
@@ -581,7 +610,7 @@ def test_db_migration_adds_columns(tmp_path):
     conn.close()
     db = Database(path)
     cols = {r[1] for r in db.query("PRAGMA table_info(project_nodes)")}
-    assert "batch_runs" in cols
+    assert {"batch_runs", "source"} <= cols
 
 
 def test_static_assets_are_versioned(iweb):

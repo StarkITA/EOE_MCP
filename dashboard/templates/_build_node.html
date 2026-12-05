@@ -25,7 +25,10 @@
       <form method="post" action="/industria/progetti/{{ project.id }}/nodi/{{ n.type_id }}" class="bnode-form">
         <label>ME<input type="number" name="me" min="0" max="10" value="{{ j.me }}"></label>
         <label>TE<input type="number" name="te" min="0" max="20" value="{{ j.te }}"></label>
-        <label title="Dividi in più job/BPC da questo numero di run{{ ' (massimo ' ~ j.max_runs ~ ' per questo blueprint)' if j.max_runs }}">Run per job<input type="number" name="batch" min="1"{% if j.max_runs %} max="{{ j.max_runs }}"{% endif %} value="{{ j.batch if j.batch else '' }}" placeholder="{{ [j.runs, j.max_runs or j.runs]|min }}"></label>
+        {% if n.activity != 'reaction' %}<label title="BPO: run illimitate, ogni job al massimo 30 giorni. BPC: un job per copia, con le run della copia.">Blueprint<select name="source">
+          <option value="bpo" {{ 'selected' if j.source == 'bpo' }}>BPO</option>
+          <option value="bpc" {{ 'selected' if j.source == 'bpc' }}>BPC</option></select></label>
+        <label title="Run massime di ogni BPC{{ ' (al massimo ' ~ j.max_runs ~ ' per questo blueprint)' if j.max_runs }}; vale solo con BPC">Run per BPC<input type="number" name="batch" min="1"{% if j.max_runs %} max="{{ j.max_runs }}"{% endif %} value="{{ n.batch_runs or '' }}" placeholder="{{ j.bpc_runs or j.max_runs or '' }}"></label>{% endif %}
         <label>BPC ISK/run<input type="text" name="bpc" value="{{ '%.0f'|format(n.bpc_isk_run) if n.bpc_isk_run else '' }}" placeholder="0"></label>
         {% if n.is_root %}<label>Prezzo vendita<input type="text" name="price" value="{{ '%.0f'|format(n.price_override) if n.price_override is not none else '' }}" placeholder="{{ '%.0f'|format(n.price) }}"></label>{% endif %}
         <label class="wide">Struttura <span class="has-tip info" data-tip="{{ j.facility_name or 'Stazione NPC' }}: {{ j.facility_reason }}" tabindex="0">ⓘ</span><select name="facility" title="{{ j.facility_reason }}">
@@ -33,7 +36,7 @@
           {% for f in facilities %}<option {{ 'selected' if n.facility_choice and f.name|lower == n.facility_choice|lower }}>{{ f.name }}</option>{% endfor %}</select></label>
         <button type="submit" class="ghost">Salva</button>
       </form>
-      <div class="muted small">{% set b = j.result.batches %}{% if b|length > 1 %}{{ b|length }} job ({{ b|join(' + ') }} run){% else %}{{ j.runs }} run{% endif %}{% if j.max_runs %} · max {{ j.max_runs }}/job{% endif %} · {{ j.result.time }}{{ ' a job' if b|length > 1 }} · <span class="has-tip" data-tip="{{ j.facility_reason }}" tabindex="0">{{ j.facility_name or 'stazione NPC' }}{{ ' (auto)' if not n.facility_choice }}</span> · {{ j.me_source }}</div>
+      <div class="muted small">{% set b = j.result.batches %}{% if j.source == 'bpc' %}{{ b|length }} BPC da {{ j.bpc_runs }} run{% if b|length > 1 %} ({{ b|join(' + ') }}){% endif %} · {{ j.result.time }}{{ ' a job, in parallelo' if b|length > 1 }}{% else %}{% if b|length > 1 %}{{ b|length }} job in sequenza ({{ b|join(' + ') }} run){% else %}{{ j.runs }} run{% endif %} · max {{ '{:,}'.format(j.result.batch) }} run/job (30 giorni) · {{ j.result.time }}{{ ' in totale' if b|length > 1 }}{% endif %} · <span class="has-tip" data-tip="{{ j.facility_reason }}" tabindex="0">{{ j.facility_name or 'stazione NPC' }}{{ ' (auto)' if not n.facility_choice }}</span> · {{ j.me_source }}</div>
       {% elif n.buildable or not n.is_root %}
       <form method="post" action="/industria/progetti/{{ project.id }}/nodi/{{ n.type_id }}" class="bnode-form">
         <label>Prezzo unitario<input type="text" name="price" value="{{ '%.2f'|format(n.price_override) if n.price_override is not none else '' }}" placeholder="{{ '%.2f'|format(n.price) }}"></label>
