@@ -112,6 +112,27 @@
   }
   init(document);
 
+  // data-copy="#id": copy that element's text to the clipboard (e.g. the
+  // missing materials in EVE multibuy format); data-done = label shown after.
+  document.addEventListener("click", async (e) => {
+    const btn = e.target.closest("[data-copy]");
+    if (!btn) return;
+    e.preventDefault();
+    const src = document.querySelector(btn.dataset.copy);
+    if (!src) return;
+    const text = src.value !== undefined ? src.value : src.textContent;
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch (err) {  // no clipboard API (plain http): select and copy
+      const ta = document.createElement("textarea");
+      ta.value = text; document.body.appendChild(ta); ta.select();
+      document.execCommand("copy"); ta.remove();
+    }
+    if (!btn.dataset.label) btn.dataset.label = btn.textContent;
+    btn.textContent = btn.dataset.done || btn.dataset.label;
+    setTimeout(() => { btn.textContent = btn.dataset.label; }, 2000);
+  });
+
   // POST forms without a full reload: send in the background, then swap in
   // the page the server answers with (same URL) keeping scroll position and
   // the collapsed tree. A redirect elsewhere navigates as usual; any failure

@@ -894,3 +894,62 @@ def test_real_costs_flow(iweb, ienv):
     assert ind.get_project(db, pid)["started_at"] == "2026-01-15T00:00:00Z"
     ind.delete_project(db, pid)
     assert not db.scalar("SELECT COUNT(*) FROM project_costs WHERE project_id = ?", (pid,))
+
+
+def _add_asset(db, item_id, type_id, location_id, quantity, flag="Hangar", cid=MAIN):
+    with db.connect() as conn:
+        conn.execute("INSERT INTO assets(item_id, character_id, type_id, location_id,"
+                     " location_flag, quantity) VALUES (?, ?, ?, ?, ?, ?)",
+                     (item_id, cid, type_id, location_id, flag, quantity))
+
+
+def test_bill_of_materials_stock_in_saved_structures(ienv, sde):
+    db = ienv["db"]
+    with db.connect() as conn:
+        conn.execute("DELETE FROM assets")
+    yard = SOTIYO.model_copy(update={"structure_id": 1035000000001})
+    manual = SOTIYO.model_copy(update={"name": "No id"})
+    facilities = {"test sotiyo": yard, "no id": manual}
+    _add_asset(db, 9001, 34, 1035000000001, 100)                    # in the hangar
+    _add_asset(db, 9002, 17366, 1035000000001, 1)                   # a container there
+    _add_asset(db, 9003, 34, 9002, 50, flag="Unlocked", cid=ALT)    # inside it
+    _add_asset(db, 9004, 34, 60003760, 100000)                      # elsewhere: ignored
+    _add_asset(db, 9005, 35, 9006, 7, flag="HiSlot0")               # fitted: ignored
+    _add_asset(db, 9006, 587, 1035000000001, 1)
+    stock = ind.facility_stock(db, facilities)
+    assert stock["totals"] == {34: 150, 17366: 1, 587: 1}
+    assert stock["where"][34] == {"Test Sotiyo": 150}
+    assert stock["unmatched"] == ["No id"] and stock["places"] == ["Test Sotiyo"]
+
+    pid = ind.create_project(db, "BOM", "Test Sotiyo", None, True, False)
+    ind.add_item(db, pid, 587, 1)
+    plan = ind.build_plan(db, sde, ind.get_project(db, pid), facilities, {})
+    rows = {r["type_id"]: r for r in plan["raw"]}
+    trit = rows[34]
+    assert trit["have"] == 150 and trit["missing"] == max(trit["quantity"] - 150, 0)
+    assert rows[35]["have"] == 0 and rows[35]["missing"] == rows[35]["quantity"]
+    assert plan["raw_missing_value"] == pytest.approx(sum(r["missing_value"] for r in plan["raw"]))
+    assert plan["stock"]["known"]
+
+
+def test_bill_of_materials_page_and_multibuy(iweb, ienv):
+    client, store_path = iweb
+    db = ienv["db"]
+    FacilityStore(store_path).save(SOTIYO.model_copy(update={"structure_id": 1035000000001}))
+    with db.connect() as conn:
+        conn.execute("DELETE FROM assets")
+    _add_asset(db, 9001, 34, 1035000000001, 10**9)   # all the Tritanium needed
+    pid = ind.create_project(db, "BOM", "Test Sotiyo", None, True, False)
+    ind.add_item(db, pid, 587, 1)
+    r = client.get(f"/industria/progetti/{pid}")
+    assert "Necessari" in r.text and "Mancano" in r.text and "Copia per Multibuy" in r.text
+    assert 'class="covered"' in r.text
+    box = r.text.split(f'id="multibuy-{pid}"', 1)[1].split("</textarea>", 1)[0]
+    lines = box.split(">", 1)[1].splitlines()
+    assert lines and all(not ln.startswith("Tritanium") for ln in lines)
+    assert any(ln.startswith("Pyerite ") for ln in lines)
+
+    with db.connect() as conn:
+        conn.execute("DELETE FROM assets")
+    r = client.get(f"/industria/progetti/{pid}")
+    assert "esi-assets.read_assets.v1" in r.text

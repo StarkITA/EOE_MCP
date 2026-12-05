@@ -451,6 +451,48 @@ def facility_can(f: FacilityProfile, activity: str) -> bool:
     return ("reaction" in kinds) if activity == "reaction" else ("manufacturing" in kinds)
 
 
+FITTED_FLAGS = ("HiSlot", "MedSlot", "LoSlot", "RigSlot", "SubSystemSlot", "ServiceSlot")
+
+
+def facility_stock(db: Database, facilities: dict[str, FacilityProfile]) -> dict[str, Any]:
+    """Items of the linked characters inside the saved facilities.
+
+    Assets in containers or ships count for the structure they sit in (the
+    parent chain is followed up to the location that is not an item). Fitted
+    modules do not count. Facilities without a structure/station id cannot be
+    matched and are listed in ``unmatched``.
+    """
+    places = {f.structure_id: f.name for f in facilities.values() if f.structure_id}
+    unmatched = sorted((f.name for f in facilities.values() if not f.structure_id), key=str.lower)
+    rows = db.query("SELECT item_id, type_id, location_id, location_flag, quantity FROM assets")
+    parent = {r["item_id"]: r["location_id"] for r in rows}
+    root_of: dict[int, int] = {}
+
+    def root(loc: int) -> int:
+        seen = []
+        while loc in parent and loc not in root_of and loc not in seen:
+            seen.append(loc)
+            loc = parent[loc]
+        top = root_of.get(loc, loc)
+        for item in seen:
+            root_of[item] = top
+        return top
+
+    totals: dict[int, int] = defaultdict(int)
+    where: dict[int, dict[str, int]] = defaultdict(lambda: defaultdict(int))
+    for r in rows:
+        if (r["location_flag"] or "").startswith(FITTED_FLAGS):
+            continue
+        place = places.get(root(r["location_id"]))
+        if place is None:
+            continue
+        totals[r["type_id"]] += r["quantity"]
+        where[r["type_id"]][place] += r["quantity"]
+    return {"totals": dict(totals), "where": {k: dict(v) for k, v in where.items()},
+            "known": bool(rows), "places": sorted(places.values(), key=str.lower),
+            "unmatched": unmatched}
+
+
 def build_plan(db: Database, sde: SDE, project: dict, facilities: dict[str, FacilityProfile],
                owned: dict[int, list[OwnedBlueprint]]) -> dict[str, Any]:
     """Expand the project into a build tree, jobs, blueprints and materials to buy.
@@ -697,6 +739,13 @@ def build_plan(db: Database, sde: SDE, project: dict, facilities: dict[str, Faci
           "market_price": market_price(t)}
          for t, q in demand.items() if t not in built),
         key=lambda r: -r["value"])
+    stock = facility_stock(db, facilities)
+    for r in raw:
+        have = stock["totals"].get(r["type_id"], 0)
+        r["have"] = have
+        r["have_where"] = sorted(stock["where"].get(r["type_id"], {}).items())
+        r["missing"] = max(r["quantity"] - have, 0)
+        r["missing_value"] = r["missing"] * r["unit_price"]
 
     blueprints = []
     for job in sorted(jobs.values(), key=lambda j: j.depth):
@@ -792,6 +841,9 @@ def build_plan(db: Database, sde: SDE, project: dict, facilities: dict[str, Faci
         "blueprints": blueprints,
         "raw": raw,
         "raw_value": sum(r["value"] for r in raw),
+        "raw_missing_value": sum(r["missing_value"] for r in raw),
+        "raw_missing_count": sum(1 for r in raw if r["missing"]),
+        "stock": {k: stock[k] for k in ("known", "places", "unmatched")},
         "job_cost": sum(j.install for j in job_list),
         "bpc_cost": sum(j.bpc_cost for j in job_list),
         "build_cost": build_cost,
@@ -924,7 +976,7 @@ __all__ = [
     "RIG_SLOTS", "get_sde", "sde_status", "facility_store", "structure_type_for",
     "rig_options", "facility_view", "owned_blueprints", "list_projects", "get_project",
     "create_project", "update_project", "delete_project", "add_item", "remove_item",
-    "build_plan", "format_duration",
+    "build_plan", "facility_stock", "format_duration",
 ]
 
 

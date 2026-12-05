@@ -493,6 +493,12 @@ characters, sync status, missing scopes, add/unlink, sync now).
   Materials are rounded per job, so the bill of materials follows the split, any node a unit price override. Bought items take a
   hand-set unit price right in the tree or in the shopping list (saved when the
   field is left; "1.234,5", "2,5m", "800k" work; empty = market price again).
+  The shopping list shows needed, available and missing quantities: available
+  counts your characters' assets inside the saved structures only (also inside
+  containers and ships, not fitted modules; needs `esi-assets.read_assets.v1`
+  and structures saved with their id, i.e. picked from the system search).
+  "Solo quello che manca" hides covered rows and "Copia per Multibuy" copies
+  the missing items, one "Name quantity" per line, for EVE's market Multibuy.
   Components can be collapsed ("Comprimi tutto" / "Espandi tutto"; the
   browser remembers it). The facility is
   the node's choice, else the project's, else the saved facility that makes
