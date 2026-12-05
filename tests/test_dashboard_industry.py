@@ -620,3 +620,12 @@ def test_static_assets_are_versioned(iweb):
     v = static_version()
     assert f"/static/app.js?v={v}" in page and f"/static/style.css?v={v}" in page
     assert client.get(f"/static/app.js?v={v}").status_code == 200
+
+
+def test_async_forms_opt_outs(iweb):
+    client, _ = iweb
+    page = client.get("/personaggi").text
+    # Forms that leave the dashboard (logout, EVE SSO) keep a normal submit.
+    assert 'action="/logout" data-sync' in page and 'action="/personaggi/aggiungi" data-sync' in page
+    js = client.get("/static/app.js").text
+    assert 'addEventListener("submit"' in js and 'getAttribute("action")' in js

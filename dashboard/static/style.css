@@ -235,3 +235,6 @@ button.building-btn { background: rgba(95, 179, 122, .14); border-color: #1d5a2a
 .seg button:last-child { border-right: 0; }
 .seg button.on { background: rgba(217, 164, 65, 0.14); color: var(--accent); }
 .seg button:disabled { opacity: .4; cursor: not-allowed; }
+
+form.busy { opacity: .6; pointer-events: none; }
+body.loading, body.loading * { cursor: progress !important; }

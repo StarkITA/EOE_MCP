@@ -547,6 +547,13 @@ Ref types are grouped into activities in `dashboard/categories.py`. Active
 hours = distinct UTC hours with at least one income entry. Asset value uses
 the estimate price; blueprint copies count as zero.
 
+**No full reloads.** POST forms (buy/build, node settings, prices, project
+and settings forms) are sent in the background by `static/app.js`; the page
+the server answers with replaces `<main>` in place, keeping the scroll position
+and the collapsed tree. Redirects to another page navigate normally; forms
+marked `data-sync` (logout, adding a character via EVE SSO) always do a normal
+submit, and any network error falls back to one.
+
 **Prices (Impostazioni).** The ⚙ next to the character name opens the
 settings page. Estimates (assets, mining, contract items, project costs and
 sell value, ME research savings) use either CCP's average price from ESI
