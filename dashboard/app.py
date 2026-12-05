@@ -13,6 +13,7 @@ import sys
 import time
 from pathlib import Path
 from typing import Callable, Optional
+from datetime import timedelta
 from urllib.parse import urlencode, urlparse
 
 import anyio
@@ -27,7 +28,7 @@ from eve_esi.auth import EVEAuth
 from eve_esi.config import AppConfig
 from eve_esi.facilities import rig_activity
 
-from dashboard import charts, queries
+from dashboard import charts, pricing, queries
 from dashboard.categories import CATEGORIES, color_for, nice_ref_type
 from dashboard.db import Database
 from dashboard.settings import DashboardSettings
@@ -116,6 +117,7 @@ def create_app(
 ) -> Starlette:
     load_config = load_config or AppConfig.load
     db = db or Database(settings.db_path)
+    pricing.apply_view(db, pricing.load(db))  # JANICE_API_KEY may have changed
 
     def dashboard_config() -> AppConfig:
         """config.yaml as the MCP reads it; with own_callback, the dashboard's callback URL.
@@ -149,6 +151,7 @@ def create_app(
     def render(request: Request, name: str, http_status: int = 200, **ctx) -> HTMLResponse:
         ctx.setdefault("user", getattr(request.state, "user", None))
         ctx.setdefault("path", request.url.path)
+        ctx.setdefault("price_settings", pricing.load(db))
         return HTMLResponse(env.get_template(name).render(request=request, **ctx),
                             status_code=http_status)
 
@@ -404,6 +407,47 @@ def create_app(
             nxt = "/personaggi"
         return RedirectResponse(nxt, status_code=303)
 
+    # ── settings ────────────────────────────────────────────────
+
+    @page
+    async def settings_page(request: Request) -> Response:
+        if request.method == "POST":
+            f = await _form(request)
+
+            def save() -> None:
+                ps = pricing.save(db, f.get("price_source", "esi"),
+                                  _int(f.get("janice_market")) or 2,
+                                  f.get("janice_kind", ""), key=f.get("janice_key") or None,
+                                  clear_key=f.get("clear_key") == "1")
+                syncer.refresh_asset_values()  # today's asset value at the new prices
+                if ps.use_janice:
+                    syncer.trigger_dataset("janice")
+            await anyio.to_thread.run_sync(save)
+            return _redirect("/impostazioni?saved=1")
+
+        def build() -> dict:
+            ps = pricing.load(db)
+            return {"ps": ps, "janice": pricing.status(db),
+                    "markets": pricing.JANICE_MARKETS, "kinds": pricing.PRICE_KINDS,
+                    "key_hint": ("…" + ps.janice_key[-4:]) if len(ps.janice_key) > 8 else ""}
+        data = await anyio.to_thread.run_sync(build)
+        return render(request, "settings.html", saved=request.query_params.get("saved"),
+                      refreshed=request.query_params.get("refreshed"),
+                      price_error=request.query_params.get("err"), **data)
+
+    @page
+    async def settings_refresh_prices(request: Request) -> Response:
+        def run() -> tuple[int, Optional[str]]:
+            try:
+                return pricing.refresh(db, max_age=timedelta(0)), None
+            except pricing.JaniceError as e:
+                return 0, str(e)
+        n, err = await anyio.to_thread.run_sync(run)
+        if err:
+            return _redirect("/impostazioni?" + urlencode({"err": err}))
+        await anyio.to_thread.run_sync(lambda: [syncer.refresh_asset_values()])
+        return _redirect(f"/impostazioni?refreshed={n}")
+
     # ── industry ────────────────────────────────────────────────
 
     from dashboard import industry as ind
@@ -467,20 +511,28 @@ def create_app(
             facilities = _facilities()
             sde, sde_error = _sde_or_error()
             plan = None
+            price_error = None
             if sde is not None:
                 for it in project["items"]:
                     it["name"] = sde.type_name(it["type_id"])
+                owned = ind.owned_blueprints(db)
                 try:
-                    plan = ind.build_plan(db, sde, project, facilities, ind.owned_blueprints(db))
+                    plan = ind.build_plan(db, sde, project, facilities, owned)
+                    if pricing.load(db).use_janice:
+                        ids = {r["type_id"] for r in plan["raw"]} | {
+                            j.product_type_id for j in plan["jobs"]}
+                        fetched, price_error = pricing.try_refresh(db, ids)
+                        if fetched:  # prices changed: costs and auto facilities may too
+                            plan = ind.build_plan(db, sde, project, facilities, owned)
                 except ValueError as e:
                     sde_error = str(e)
             return {"project": project, "facilities": list(facilities.values()), "plan": plan,
-                    "sde_error": sde_error, "sde": sde}
+                    "sde_error": sde_error, "sde": sde, "price_error": price_error}
         data = await anyio.to_thread.run_sync(build)
         if not data:
             return _redirect("/industria/progetti")
         return render(request, "industry_project.html", section="progetti", error=error,
-                      tax_labels_it=ind.TAX_LABELS, **data)
+                      tax_labels_it=ind.TAX_LABELS, fmt_dur=ind.format_duration, **data)
 
     @page
     async def project_add_item(request: Request) -> Response:
@@ -764,6 +816,10 @@ def create_app(
             if char:
                 owned = {t: [b for b in items if b.character_id == char] for t, items in owned.items()}
                 owned = {t: items for t, items in owned.items() if items}
+            price_error = None
+            if sde is not None and pricing.load(db).use_janice:
+                _, price_error = pricing.try_refresh(
+                    db, pricing.blueprint_type_ids(sde, owned), timeout=20.0)
             rows = ind.blueprint_catalogue(db, sde, owned, rf, mf, settings)
             totals = {"bpo": sum(len(r["bpos"]) for r in rows),
                       "bpc": sum(len(r["bpcs"]) for r in rows),
@@ -779,7 +835,8 @@ def create_app(
                 rows = [r for r in rows if r["to_research"]]
             return {"rows": rows[:1000], "total": len(rows), "totals": totals,
                     "chars": queries.characters(db), "sde_error": sde_error,
-                    "facilities": list(facilities.values()), "params": params}
+                    "facilities": list(facilities.values()), "params": params,
+                    "price_error": price_error}
         data = await anyio.to_thread.run_sync(build)
         return render(request, "industry_blueprints.html", section="blueprint", char=char,
                       q=q, kind=kind, todo=todo, fmt_dur=ind.format_duration, **data)
@@ -798,6 +855,9 @@ def create_app(
             bpcs = sorted((b for b in items if not b.is_original), key=lambda b: (-b.me, -b.te, -b.runs))
             name = sde.type_name(type_id) if sde else f"#{type_id}"
             analysis = None
+            price_error = None
+            if sde and pricing.load(db).use_janice:
+                _, price_error = pricing.try_refresh(db, pricing.blueprint_type_ids(sde, [type_id]))
             if sde:
                 me = _int(qp.get("me"))
                 current = me if me is not None and 0 <= me <= 10 else (bpos[0].me if bpos else 0)
@@ -810,7 +870,7 @@ def create_app(
                     "next_tip": ind.next_level_tip(analysis, settings.expected_runs)
                     if analysis and not analysis.error else "",
                     "facilities": list(facilities.values()), "params": params,
-                    "settings": settings}
+                    "settings": settings, "price_error": price_error}
         data = await anyio.to_thread.run_sync(build)
         return render(request, "industry_blueprint.html", section="blueprint",
                       fmt_dur=ind.format_duration, **data)
@@ -836,6 +896,8 @@ def create_app(
         Route("/personaggi/aggiungi", add_character, methods=["POST"]),
         Route("/personaggi/{cid:int}/rimuovi", remove_character, methods=["POST"]),
         Route("/sync", sync_now, methods=["POST"]),
+        Route("/impostazioni", settings_page, methods=["GET", "POST"]),
+        Route("/impostazioni/prezzi/aggiorna", settings_refresh_prices, methods=["POST"]),
         Route("/industria", industry_home),
         Route("/industria/progetti", projects_page, methods=["GET", "POST"]),
         Route("/industria/progetti/{pid:int}", project_page, methods=["GET", "POST"]),

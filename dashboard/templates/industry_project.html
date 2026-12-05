@@ -6,6 +6,7 @@
   <form method="post" action="/industria/progetti/{{ project.id }}/elimina" onsubmit="return confirm('Eliminare il progetto?')"><button class="danger" type="submit">Elimina progetto</button></form>
 </div>
 {% include "_industry_tabs.html" %}
+{% if price_error %}<div class="notice err">{{ price_error }}</div>{% endif %}
 {% if error %}<div class="notice err">{{ error }}</div>{% endif %}
 
 <div class="split">
@@ -47,12 +48,13 @@
 {% if plan.needs_manufacturing_facility %}<div class="notice">Nessuna struttura salvata per manufacture: calcolo come stazione NPC, senza bonus e senza costo del job.</div>{% endif %}
 {% if plan.needs_reaction_facility %}<div class="notice">Ci sono reazioni ma nessuna struttura salvata che le possa fare: niente bonus e niente costo del job per quelle.</div>{% endif %}
 {% for w in plan.warnings %}<div class="notice err">{{ w }}</div>{% endfor %}
-<div class="grid g6" style="margin-bottom:18px">
+<div class="grid g7" style="margin-bottom:18px">
   <div class="tile"><div class="k">Costo build</div><div class="v">{{ plan.build_cost|isk }}</div><div class="s">tutto compreso</div></div>
   <div class="tile"><div class="k">Acquisti</div><div class="v">{{ plan.raw_value|isk }}</div><div class="s">materiali da comprare</div></div>
   <div class="tile"><div class="k">Install</div><div class="v">{{ plan.job_cost|isk }}</div><div class="s">indice di costo + tasse + SCC</div></div>
   <div class="tile"><div class="k">BPC</div><div class="v">{{ plan.bpc_cost|isk }}</div><div class="s">ISK/run indicati</div></div>
-  <div class="tile"><div class="k">Valore di vendita</div><div class="v">{{ plan.sell_value|isk }}</div><div class="s">prezzo medio CCP o personalizzato</div></div>
+  <div class="tile"><div class="k">Tempo</div><div class="v">{{ fmt_dur(plan.time_chain) }}</div><div class="s has-tip" data-tip="Catena di job più lunga: ogni componente aspetta quelli che usa, i job indipendenti vanno in parallelo. Skill a livello 5, TE e bonus della struttura." tabindex="0">in parallelo · somma job {{ fmt_dur(plan.time_jobs) }}</div></div>
+  <div class="tile"><div class="k">Valore di vendita</div><div class="v">{{ plan.sell_value|isk }}</div><div class="s">{{ price_settings.label }} o personalizzato</div></div>
   <div class="tile"><div class="k">Profitto</div><div class="v {{ 'pos' if plan.profit > 0 else 'neg' }}">{{ plan.profit|isk }}</div><div class="s">{% if plan.profit_pct is not none %}{{ '%+.1f'|format(plan.profit_pct) }}%{% endif %} · BPO mancanti: {{ plan.missing_bpo }}</div></div>
 </div>
 

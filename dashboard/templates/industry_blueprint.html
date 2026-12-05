@@ -4,6 +4,7 @@
 {% block content %}
 <div class="head"><div><h1>{{ bp_name }}</h1><div class="sub"><a href="/industria/blueprint">‹ Catalogo</a>{% if product %} · produce {{ product }}{% endif %}</div></div></div>
 {% include "_industry_tabs.html" %}
+{% if price_error %}<div class="notice err">{{ price_error }}</div>{% endif %}
 <div class="split">
   <section class="panel">
     <h2>BPO posseduti ({{ bpos|length }})</h2>
@@ -51,7 +52,7 @@
   </table></div>
   <p class="muted small">
     Rank {{ '%g'|format(a.rank) }} · EIV {{ a.eiv|isk }} ISK · tempo ×{{ '%.3f'|format(a.time_multiplier) }} (Metallurgy 5, Advanced Industry 5{% if a.research_facility %}, {{ a.research_facility }}{% endif %}) · costo struttura ×{{ '%.3f'|format(a.cost_multiplier) }}.
-    Il risparmio usa il prezzo medio CCP dei materiali e l'arrotondamento per job{% if a.manufacturing_facility %} in {{ a.manufacturing_facility }}{% endif %}; il costo di ogni livello = indice di costo ricerca ME del sistema + tassa + SCC 4%.
+    Il risparmio usa i prezzi dei materiali ({{ price_settings.label }}) e l'arrotondamento per job{% if a.manufacturing_facility %} in {{ a.manufacturing_facility }}{% endif %}; il costo di ogni livello = indice di costo ricerca ME del sistema + tassa + SCC 4%.
     Payback = run da costruire perché il risparmio paghi il job. Un livello conviene se si ripaga sulle run previste e rende almeno {{ '%g'|format(params.min) }} M ISK per ora di ricerca; mi fermo al primo che non conviene.
   </p>
 </section>

@@ -3,7 +3,7 @@
 {% block title %}Asset · EVE Dashboard{% endblock %}
 {% block content %}
 <div class="head">
-  <div><h1>Asset</h1><div class="sub">Valore stimato <b>{{ a.total|isk }} ISK</b> · {{ '{:,}'.format(a.count) }} oggetti · prezzo medio CCP, BPC a zero</div></div>
+  <div><h1>Asset</h1><div class="sub">Valore stimato <b>{{ a.total|isk }} ISK</b> · {{ '{:,}'.format(a.count) }} oggetti · {{ price_settings.label }}, BPC a zero</div></div>
   <form class="filters" method="get">
     {{ char_select(chars, char) }}
     <input type="search" name="q" value="{{ q }}" placeholder="Cerca un oggetto…">
