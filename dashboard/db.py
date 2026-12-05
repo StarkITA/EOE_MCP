@@ -248,6 +248,7 @@ JANICE_COLUMNS = ("buy_immediate", "sell_immediate", "split_immediate",
 MIGRATIONS = [
     ("project_nodes", "batch_runs", "INTEGER"),
     ("project_nodes", "source", "TEXT"),
+    ("projects", "price_side", "TEXT"),
 ]
 
 

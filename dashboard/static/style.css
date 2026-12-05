@@ -228,3 +228,10 @@ button.building-btn { background: rgba(95, 179, 122, .14); border-color: #1d5a2a
 .bnode-toggle-space { width: 26px; flex: none; }
 .bnode.collapsed > .bnode-children { display: none; }
 .tree-tools { display: flex; gap: 8px; }
+
+.price-switch { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin: 0 0 12px; }
+.seg { display: inline-flex; border: 1px solid var(--line); }
+.seg button { border: 0; border-right: 1px solid var(--line); background: transparent; color: var(--muted); padding: 6px 14px; font-size: 12px; letter-spacing: .08em; text-transform: uppercase; cursor: pointer; }
+.seg button:last-child { border-right: 0; }
+.seg button.on { background: rgba(217, 164, 65, 0.14); color: var(--accent); }
+.seg button:disabled { opacity: .4; cursor: not-allowed; }

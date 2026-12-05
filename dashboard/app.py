@@ -532,7 +532,16 @@ def create_app(
         if not data:
             return _redirect("/industria/progetti")
         return render(request, "industry_project.html", section="progetti", error=error,
-                      tax_labels_it=ind.TAX_LABELS, fmt_dur=ind.format_duration, **data)
+                      tax_labels_it=ind.TAX_LABELS, fmt_dur=ind.format_duration,
+                      price_sides=ind.PRICE_SIDES, **data)
+
+    @page
+    async def project_price_side(request: Request) -> Response:
+        pid = request.path_params["pid"]
+        f = await _form(request)
+        side = f.get("side") if f.get("side") in ind.PRICE_SIDES else None
+        await anyio.to_thread.run_sync(lambda: ind.update_project(db, pid, price_side=side))
+        return _redirect(f"/industria/progetti/{pid}#prezzi")
 
     @page
     async def project_add_item(request: Request) -> Response:
@@ -902,6 +911,7 @@ def create_app(
         Route("/industria/progetti", projects_page, methods=["GET", "POST"]),
         Route("/industria/progetti/{pid:int}", project_page, methods=["GET", "POST"]),
         Route("/industria/progetti/{pid:int}/oggetti", project_add_item, methods=["POST"]),
+        Route("/industria/progetti/{pid:int}/prezzi", project_price_side, methods=["POST"]),
         Route("/industria/progetti/{pid:int}/oggetti/{iid:int}/rimuovi", project_remove_item,
               methods=["POST"]),
         Route("/industria/progetti/{pid:int}/elimina", project_delete, methods=["POST"]),
