@@ -443,8 +443,8 @@ def build_plan(db: Database, sde: SDE, project: dict, facilities: dict[str, Faci
     adjusted = {r["type_id"]: r["adjusted_price"] or 0.0
                 for r in db.query("SELECT type_id, adjusted_price FROM prices")}
     market = estimate_prices(db)
-    # Project switch buy/sell/split: components and materials only; the
-    # finished products keep the Impostazioni price (or their override).
+    # Project switch buy/sell/split: every price in the plan, finished
+    # products included, unless set by hand on the node.
     column = side_column(db, project.get("price_side"))
     components = side_prices(db, column) if column else {}
 
@@ -452,7 +452,7 @@ def build_plan(db: Database, sde: SDE, project: dict, facilities: dict[str, Faci
         p = opts.get(type_id, {}).get("price")
         if p is not None:
             return float(p)
-        if type_id not in roots and type_id in components:
+        if type_id in components:
             return components[type_id]
         return market.get(type_id, 0.0)
 

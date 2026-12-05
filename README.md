@@ -558,8 +558,8 @@ in `janice_prices` for an hour, refreshed hourly in the background for
 everything valued and on opening a project or blueprint page; items Janice
 doesn't price fall back to ESI. In a project the *Valore componenti* switch
 (Impostazioni / Buy / Sell / Split, saved per project, Janice only) re-prices
-components and materials without touching the setting; finished products keep
-the settings price. All estimates read the SQLite view
+components, materials and finished products without touching the setting;
+prices set by hand on a node are kept. All estimates read the SQLite view
 `est_prices`, rebuilt when the setting changes. Job install costs always use
 CCP's adjusted price, as the game does.
 

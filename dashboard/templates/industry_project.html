@@ -55,7 +55,7 @@
     <button type="submit" name="side" value="" class="{{ 'on' if not side }}" title="Come in Impostazioni: {{ price_settings.label }}">Impostazioni</button>
     {% for k, label in price_sides.items() %}<button type="submit" name="side" value="{{ k }}" class="{{ 'on' if side == k }}"{{ ' disabled' if not price_settings.use_janice }}>{{ label }}</button>{% endfor %}
   </div>
-  <span class="muted small">{% if not price_settings.use_janice %}Buy/sell/split richiedono Janice (⚙ Impostazioni): ESI dà solo il prezzo medio.{% elif side %}{{ price_sides[side] }} Janice {{ 'media top 5' if price_settings.janice_kind.endswith('top5') else 'immediato' }} per componenti e materiali; il prodotto finito resta a {{ price_settings.label }}.{% else %}{{ price_settings.label }}{% endif %}</span>
+  <span class="muted small">{% if not price_settings.use_janice %}Buy/sell/split richiedono Janice (⚙ Impostazioni): ESI dà solo il prezzo medio.{% elif side %}{{ price_sides[side] }} Janice {{ 'media top 5' if price_settings.janice_kind.endswith('top5') else 'immediato' }} per componenti, materiali e prodotto finito (tranne i prezzi messi a mano).{% else %}{{ price_settings.label }}{% endif %}</span>
 </form>
 <div class="grid g7" style="margin-bottom:18px">
   <div class="tile"><div class="k">Costo build</div><div class="v">{{ plan.build_cost|isk }}</div><div class="s">tutto compreso</div></div>
