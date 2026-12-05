@@ -90,7 +90,12 @@
       <td>{% if e.type_id %}{{ e.type_name or (sde.type_name(e.type_id) if sde else '#' ~ e.type_id) }}{% endif %}{% if e.note %} <span class="muted small">{{ e.note }}</span>{% endif %}{% if e.source == 'job' %} <span class="muted small">job {{ e.ref_id }}</span>{% endif %}</td>
       <td class="num">{{ '{:,}'.format(e.quantity) if e.quantity else '' }}{{ ' run' if e.source == 'job' and e.quantity }}</td>
       <td class="num">{{ e.amount|isk }}</td>
-      <td class="num"><form method="post" action="{{ url }}"><input type="hidden" name="entry" value="{{ e.id }}"><button class="ghost small" name="action" value="remove" title="{{ _('Togli dal progetto (un job tolto non viene più collegato da solo)') }}">{{ _('Togli') }}</button></form></td>
+      <td class="num"><div class="entry-actions">{% if c.move_targets %}<form method="post" action="{{ url }}"><input type="hidden" name="entry" value="{{ e.id }}"><input type="hidden" name="action" value="move">
+          <select name="to" class="move-to" aria-label="{{ _('Sposta in un altro progetto') }}" title="{{ _('Sposta questa voce in un altro progetto monitorato') }}" data-autosubmit>
+            <option value="">{{ _('Sposta in…') }}</option>
+            {% for p in c.move_targets %}<option value="{{ p.id }}">{{ p.name }}{{ ' (' ~ _('concluso') ~ ')' if p.closed_at }}</option>{% endfor %}
+          </select></form>{% endif %}
+        <form method="post" action="{{ url }}"><input type="hidden" name="entry" value="{{ e.id }}"><button class="ghost small" name="action" value="remove" title="{{ _('Togli dal progetto (un job tolto non viene più collegato da solo)') }}">{{ _('Togli') }}</button></form></div></td>
     </tr>
     {% else %}<tr><td colspan="7" class="muted">{{ _('Nessuna voce ancora: i job collegati e gli acquisti che colleghi compariranno qui.') }}</td></tr>{% endfor %}
   </table></div>

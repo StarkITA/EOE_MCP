@@ -265,3 +265,6 @@ td.warn { color: var(--warn); }
 .costs-bar .transport { margin-left: auto; }
 .costs-bar .transport input { width: 110px; }
 .manual-cost { flex-wrap: wrap; }
+.entry-actions { display: inline-flex; gap: 6px; align-items: center; justify-content: flex-end; }
+.entry-actions form { margin: 0; }
+.entry-actions select { max-width: 180px; padding: 3px 6px; font-size: 12px; }

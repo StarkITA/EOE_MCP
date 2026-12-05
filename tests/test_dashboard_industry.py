@@ -870,5 +870,17 @@ def test_real_costs_flow(iweb, ienv):
     page = client.get(f"{url}?tab=costi").text
     assert "anche un altro progetto" in page
     assert not db.scalar("SELECT COUNT(*) FROM project_costs WHERE ref_id = 7003")
+
+    # move the Rifter job to the other project: it stays there, not linked back
+    assert "Sposta in…" in page and "Altri Rifter" in page
+    job_entry = db.scalar("SELECT id FROM project_costs WHERE source = 'job' AND ref_id = 7001")
+    client.post(costs, data={"action": "move", "entry": str(job_entry), "to": str(pid2)})
+    assert db.scalar("SELECT project_id FROM project_costs WHERE id = ?", (job_entry,)) == pid2
+    client.get(f"{url}?tab=costi")
+    assert db.scalar("SELECT COUNT(*) FROM project_costs WHERE ref_id = 7001") == 1
+    assert not real_costs.move_entry(db, pid, job_entry, pid2)  # no longer in this project
+    # moving it back clears the "not again" mark of the project it returns to
+    assert real_costs.move_entry(db, pid2, job_entry, pid)
+    assert ("job", 7001) not in real_costs._dismissed(db, pid)
     ind.delete_project(db, pid)
     assert not db.scalar("SELECT COUNT(*) FROM project_costs WHERE project_id = ?", (pid,))

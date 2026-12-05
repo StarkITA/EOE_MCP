@@ -679,6 +679,8 @@ def create_app(
                 real_costs.link_contract(db, pid, int(f["ref"]), types)
             elif action == "dismiss" and _int(f.get("ref")) and f.get("source") in real_costs.SOURCES:
                 real_costs.dismiss(db, pid, f["source"], int(f["ref"]))
+            elif action == "move" and _int(f.get("entry")) and _int(f.get("to")):
+                real_costs.move_entry(db, pid, int(f["entry"]), int(f["to"]))
             elif action == "remove" and _int(f.get("entry")):
                 real_costs.remove_entry(db, pid, int(f["entry"]))
             elif action == "manual":
