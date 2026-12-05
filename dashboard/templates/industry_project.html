@@ -57,7 +57,8 @@
 </div>
 
 <section class="panel">
-  <h2>Albero di produzione</h2>
+  <div class="panel-head"><h2>Albero di produzione</h2>
+    <div class="tree-tools"><button type="button" class="ghost" data-tree="collapse">Comprimi tutto</button> <button type="button" class="ghost" data-tree="expand">Espandi tutto</button></div></div>
   <div class="btree">{% for n in plan.tree %}{{ build_node(n, project, facilities) }}{% endfor %}</div>
   <p class="muted small">Struttura "auto": se nel progetto hai scelto una struttura per manufacture o reazioni uso quella; altrimenti, tra le strutture salvate che possono fare il job, quella che lo rende più economico (costo dei materiali dopo i bonus ME di scafo e rig, più install con indice di costo del sistema, tasse e SCC). Passa il mouse su ⓘ per vedere il confronto. Titan e supercarrier vanno solo sulle strutture con il flag "cantiere supercapital". Skill a livello 5; i costi dei componenti costruiti salgono fino al prodotto finale.</p>
 </section>

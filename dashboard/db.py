@@ -186,6 +186,7 @@ CREATE TABLE IF NOT EXISTS project_nodes (     -- per-component choices in a pro
     facility         TEXT,                    -- facility profile name, NULL = automatic
     bpc_isk_run      REAL,
     price            REAL,                    -- unit price override
+    batch_runs       INTEGER,                 -- runs per job/BPC, NULL = one job (capped at max)
     PRIMARY KEY (project_id, type_id)
 );
 
@@ -221,6 +222,12 @@ CREATE TABLE IF NOT EXISTS sync_state (
 """
 
 
+# Columns added after a table first shipped: (table, column, declaration).
+MIGRATIONS = [
+    ("project_nodes", "batch_runs", "INTEGER"),
+]
+
+
 class Database:
     """Thin wrapper: one connection per thread, schema created on open."""
 
@@ -231,6 +238,10 @@ class Database:
             Path(self.path).parent.mkdir(parents=True, exist_ok=True)
         with self.connect() as conn:
             conn.executescript(SCHEMA)
+            for table, column, decl in MIGRATIONS:
+                cols = {r[1] for r in conn.execute(f"PRAGMA table_info({table})")}
+                if column not in cols:
+                    conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {decl}")
 
     def _conn(self) -> sqlite3.Connection:
         conn = getattr(self._local, "conn", None)
