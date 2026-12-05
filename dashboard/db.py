@@ -225,6 +225,7 @@ CREATE TABLE IF NOT EXISTS sync_state (
 # Columns added after a table first shipped: (table, column, declaration).
 MIGRATIONS = [
     ("project_nodes", "batch_runs", "INTEGER"),
+    ("project_nodes", "source", "TEXT"),
 ]
 
 

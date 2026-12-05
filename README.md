@@ -484,9 +484,12 @@ characters, sync status, missing scopes, add/unlink, sync now).
 - *Progetti*: named build projects with a **build tree**. Every component
   can be bought or built ("Costruisci invece" / "✓ Costruisco", or "Costruisci
   tutti i sotto" for a whole branch); built nodes take their own ME/TE,
-  runs per job (split into several jobs/BPCs, capped at the blueprint's
-  maximum runs; materials are rounded per job, so the bill of materials
-  follows), BPC ISK/run and facility, any node a unit price override.
+  blueprint source and facility. With a *BPO* (default, and always for
+  reactions) runs are unlimited, but EVE caps a job at 30 days, so longer work
+  becomes several jobs in a row on the same original. With a *BPC* you set the
+  runs per copy (capped at the blueprint's maximum runs; default the runs of
+  your best owned copy) and pay the BPC ISK/run; copies run in parallel.
+  Materials are rounded per job, so the bill of materials follows the split, any node a unit price override.
   Components can be collapsed ("Comprimi tutto" / "Espandi tutto"; the
   browser remembers it). The facility is
   the node's choice, else the project's, else the saved facility that makes

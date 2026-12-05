@@ -28,6 +28,10 @@ from eve_esi.sde import SDE, SDEError, SDEManager
 
 from dashboard.db import Database
 
+# EVE won't install a job longer than 30 days: an original (or a reaction
+# formula) has no run limit, but runs are capped to what fits in that time.
+MAX_JOB_SECONDS = 30 * 24 * 3600
+
 TAX_LABELS = {
     "manufacturing": "Manufacture",
     "capital_manufacturing": "Capital manufacture",
@@ -288,8 +292,10 @@ class Job:
     facility_name: Optional[str] = None
     facility_auto: bool = False
     facility_reason: str = ""
-    max_runs: int = 0
-    batch: int = 0          # runs per job when split, 0 = one job
+    max_runs: int = 0       # blueprint maxProductionLimit (max runs of a copy)
+    source: str = "bpo"     # "bpo": runs limited only by the 30-day job cap; "bpc": copies
+    bpc_runs: int = 0       # runs per BPC when source == "bpc"
+    batch: int = 0          # runs per job actually used, 0 = one job
     produced: int = 0
     materials_cost: float = 0.0
     install: float = 0.0
@@ -306,7 +312,8 @@ def node_options(db: Database, project_id: int) -> dict[int, dict]:
 
 
 def set_node(db: Database, project_id: int, type_id: int, **fields: Any) -> None:
-    allowed = {"build", "me", "te", "facility", "bpc_isk_run", "price", "batch_runs"}
+    allowed = {"build", "me", "te", "facility", "bpc_isk_run", "price", "batch_runs",
+               "source"}
     sets = {k: v for k, v in fields.items() if k in allowed}
     if not sets:
         return
@@ -421,14 +428,23 @@ def build_plan(db: Database, sde: SDE, project: dict, facilities: dict[str, Faci
             cost_index=ci if f else None, adjusted_prices=adjusted if f else None)
 
     def run_job(bp_id: int, runs: int, me: int, te: int, f: Optional[FacilityProfile],
-                activity: str, batch: int = 0) -> dict:
-        """All runs of a component, split into jobs of at most `batch` runs.
+                activity: str, source: str = "bpo", bpc_runs: int = 0) -> dict:
+        """All runs of a component, split into jobs as EVE requires.
 
+        BPC: one job per copy of `bpc_runs` runs, run in parallel.
+        BPO / reaction formula: no run limit, but a job can't be longer than
+        30 days, so longer work becomes several jobs in a row on the same BPO.
         Materials are rounded per job, so splitting can need more of them.
         """
-        if not batch or batch >= runs:
+        if source == "bpc":
+            batch, sequential = (bpc_runs or runs), False
+        else:
+            t1 = one_job(bp_id, 1, me, te, f, activity)["time_seconds"]
+            batch = max(1, math.ceil(MAX_JOB_SECONDS / t1)) if t1 else runs
+            sequential = True
+        if batch >= runs:
             res = one_job(bp_id, runs, me, te, f, activity)
-            res["batches"] = [runs]
+            res.update(batches=[runs], batch=batch, sequential=sequential)
             return res
         sizes = [batch] * (runs // batch) + ([runs % batch] if runs % batch else [])
         parts = {n: one_job(bp_id, n, me, te, f, activity) for n in set(sizes)}
@@ -447,10 +463,14 @@ def build_plan(db: Database, sde: SDE, project: dict, facilities: dict[str, Faci
             res["job_cost"] = jc
         res["product"] = dict(res["product"], quantity=sum(parts[n]["product"]["quantity"]
                                                            for n in sizes))
-        res["runs"] = runs
-        res["batches"] = sizes
-        res["time_seconds"] = parts[sizes[0]]["time_seconds"]  # jobs run in parallel
-        res["time"] = parts[sizes[0]]["time"]
+        res.update(runs=runs, batches=sizes, batch=batch, sequential=sequential)
+        if sequential:  # one BPO runs one job at a time
+            secs = sum(parts[n]["time_seconds"] for n in sizes)
+            res["time_seconds"] = secs
+            res["time"] = industry_calc._format_duration(secs)
+        else:  # copies run in parallel
+            res["time_seconds"] = parts[sizes[0]]["time_seconds"]
+            res["time"] = parts[sizes[0]]["time"]
         return res
 
     def job_value(res: dict) -> float:
@@ -470,12 +490,18 @@ def build_plan(db: Database, sde: SDE, project: dict, facilities: dict[str, Faci
                   quantity_needed=demand[type_id])
         job.runs = max(1, math.ceil(demand[type_id] / per_run))
         job.max_runs = sde.max_runs.get(bp["blueprint_type_id"], 0)
-        want = int(o.get("batch_runs") or 0)
-        job.batch = min(want or job.runs, job.max_runs or job.runs)
-        if job.batch >= job.runs:
-            job.batch = 0  # one job
-        job.me, job.te, job.me_source = _blueprint_efficiency(
-            owned.get(bp["blueprint_type_id"], []), activity)
+        have = owned.get(bp["blueprint_type_id"], [])
+        only_copies = bool(have) and not any(b.is_original for b in have)
+        if activity == "reaction":
+            job.source = "bpo"  # reaction formulas work like originals
+        else:
+            job.source = o.get("source") or ("bpc" if only_copies else "bpo")
+        if job.source == "bpc":
+            owned_runs = max((b.runs for b in have if not b.is_original and b.runs > 0),
+                             default=0)
+            want = int(o.get("batch_runs") or 0) or owned_runs or job.max_runs or job.runs
+            job.bpc_runs = min(want, job.max_runs) if job.max_runs else want
+        job.me, job.te, job.me_source = _blueprint_efficiency(have, activity, job.source)
         if o.get("me") is not None:
             job.me, job.me_source = int(o["me"]), "impostato a mano"
         if o.get("te") is not None:
@@ -504,7 +530,7 @@ def build_plan(db: Database, sde: SDE, project: dict, facilities: dict[str, Faci
             if candidates:
                 scored = sorted(
                     ((job_value(run_job(job.blueprint_type_id, job.runs, job.me, job.te, f,
-                                        activity, job.batch)), f.name.lower(), f)
+                                        activity, job.source, job.bpc_runs)), f.name.lower(), f)
                      for f in candidates),
                     key=lambda x: (x[0], x[1]))
                 chosen = scored[0][2]
@@ -517,12 +543,14 @@ def build_plan(db: Database, sde: SDE, project: dict, facilities: dict[str, Faci
                 reason = "nessuna struttura salvata adatta: stazione NPC senza bonus"
         job.facility_reason = reason
         job.result = run_job(job.blueprint_type_id, job.runs, job.me, job.te, chosen, activity,
-                             job.batch)
+                             job.source, job.bpc_runs)
+        job.batch = job.result["batch"] if len(job.result["batches"]) > 1 else 0
         job.facility_name = chosen.name if chosen else None
         job.result["facility_name"] = job.facility_name
         job.produced = job.runs * per_run
         job.install = job.result.get("job_cost", {}).get("total", 0.0)
-        job.bpc_cost = float(o.get("bpc_isk_run") or 0.0) * job.runs
+        job.bpc_cost = (float(o.get("bpc_isk_run") or 0.0) * job.runs
+                        if job.source == "bpc" else 0.0)
         for m in job.result["materials"]:
             demand[m["type_id"]] += m["quantity"]
         jobs[type_id] = job
@@ -581,7 +609,7 @@ def build_plan(db: Database, sde: SDE, project: dict, facilities: dict[str, Faci
              "level": level, "is_root": level == 0, "buildable": bp is not None,
              "building": job is not None, "job": job, "choice": o.get("build"),
              "price": price(type_id), "price_override": o.get("price"),
-             "bpc_isk_run": o.get("bpc_isk_run"), "facility_choice": o.get("facility") or "",
+             "bpc_isk_run": o.get("bpc_isk_run"), "batch_runs": o.get("batch_runs"), "facility_choice": o.get("facility") or "",
              "activity": bp["activity"] if bp else None, "children": []}
         if job is None:
             n["unit_cost"] = price(type_id)
@@ -629,11 +657,16 @@ def build_plan(db: Database, sde: SDE, project: dict, facilities: dict[str, Faci
     }
 
 
-def _blueprint_efficiency(have: list[OwnedBlueprint], activity: str) -> tuple[int, int, str]:
-    """ME/TE to plan with: best owned BPO, else best BPC, else 0/0."""
+def _blueprint_efficiency(have: list[OwnedBlueprint], activity: str,
+                          source: str = "bpo") -> tuple[int, int, str]:
+    """ME/TE to plan with: best owned blueprint of the chosen kind, else any, else 0/0."""
     if activity == "reaction":
         return 0, 0, "reazione"
     bpos = [b for b in have if b.is_original]
+    bpcs = [b for b in have if not b.is_original]
+    if source == "bpc" and bpcs:
+        b = max(bpcs, key=lambda b: (b.me, b.te))
+        return b.me, b.te, f"BPC di {b.character_name}"
     if bpos:
         b = max(bpos, key=lambda b: (b.me, b.te))
         return b.me, b.te, f"BPO di {b.character_name}"
