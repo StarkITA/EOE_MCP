@@ -1,7 +1,7 @@
 # EVE ESI MCP server
 #
-# Code lives in /app; everything that must persist (config.yaml, tokens.json,
-# facilities.json, sde_cache/) lives in /data, which you mount as a volume.
+# Code lives in /app; everything that must persist (config.yaml, accounts.db,
+# sde_cache/) lives in /data, which you mount as a volume.
 #
 # By default the server speaks MCP Streamable HTTP on port 8000 at /mcp, meant
 # to sit behind a reverse proxy. Set EVE_MCP_AUTH_TOKEN (or, if the proxy does

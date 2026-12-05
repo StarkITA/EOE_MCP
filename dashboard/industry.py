@@ -1,6 +1,6 @@
 """Industry section: facility profiles (shared with the MCP), projects and build plans.
 
-Reuses the MCP's industry code: facility profiles live in facilities.json
+Reuses the MCP's industry code: facility profiles live in accounts.db
 (eve_esi.facilities), the SDE cache in sde_cache/ (eve_esi.sde) and every job
 is computed with eve_esi.industry_calc.calculate_job, so the dashboard and the
 MCP give the same numbers.

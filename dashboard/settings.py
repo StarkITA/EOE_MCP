@@ -24,7 +24,7 @@ class DashboardSettings:
     callback_path: str = "/auth/callback"
     db_path: str = "dashboard.db"
     secret: str = ""
-    setup_key: Optional[str] = None       # first login when tokens.json is empty
+    setup_key: Optional[str] = None       # first login when no character is linked
     sync_interval: int = 60               # seconds between scheduler ticks
     sync_enabled: bool = True
     session_days: int = 30

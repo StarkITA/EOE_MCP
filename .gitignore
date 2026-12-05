@@ -24,3 +24,7 @@ tokens.json.lock
 tokens.json.tmp
 dashboard.db*
 dashboard_secret
+accounts.db*
+token_key
+*.migrated
+backup-*/

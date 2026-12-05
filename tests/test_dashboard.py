@@ -322,7 +322,7 @@ def test_cross_origin_post_refused(web):
 
 
 def test_setup_mode_needs_key(env, monkeypatch, tmp_path):
-    empty = tmp_path / "empty.json"
+    empty = tmp_path / "empty" / "tokens.json"  # own folder: accounts.db sits next to it
     config = AppConfig(eve_sso=SSOConfig(client_id="cid", scopes=SCOPES),
                        token_storage=TokenStorageConfig(path=str(empty)))
     settings = DashboardSettings(public_url="https://dash.example", secret="s" * 32,

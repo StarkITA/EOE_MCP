@@ -170,7 +170,7 @@ CREATE TABLE IF NOT EXISTS cost_indices (
 CREATE TABLE IF NOT EXISTS projects (
     id               INTEGER PRIMARY KEY AUTOINCREMENT,
     name             TEXT NOT NULL,
-    manufacturing_facility TEXT,              -- facility profile name (facilities.json)
+    manufacturing_facility TEXT,              -- facility profile name (accounts.db)
     reaction_facility TEXT,
     build_components INTEGER NOT NULL DEFAULT 1,
     build_reactions  INTEGER NOT NULL DEFAULT 0,
