@@ -175,6 +175,29 @@ def estimate_prices(db: Database) -> dict[int, float]:
             for r in db.query("SELECT type_id, price FROM est_prices")}
 
 
+PRICE_SIDES = {"buy": "Buy", "sell": "Sell", "split": "Split"}
+
+
+def side_column(db: Database, side: Optional[str]) -> Optional[str]:
+    """Janice column for a project's buy/sell/split switch, None if it doesn't apply.
+
+    Keeps the immediate / top-5 choice of Impostazioni; needs Janice active.
+    """
+    from dashboard import pricing
+    ps = pricing.load(db)
+    if side not in PRICE_SIDES or not ps.use_janice:
+        return None
+    return f"{side}_{ps.janice_kind.split('_', 1)[1]}"
+
+
+def side_prices(db: Database, column: str) -> dict[int, float]:
+    from dashboard.db import JANICE_COLUMNS
+    if column not in JANICE_COLUMNS:
+        return {}
+    return {r[0]: r[1] for r in db.query(
+        f"SELECT type_id, {column} FROM janice_prices WHERE {column} > 0")}
+
+
 # ── owned blueprints ────────────────────────────────────────────
 
 @dataclass
@@ -253,7 +276,7 @@ def create_project(db: Database, name: str, manufacturing_facility: Optional[str
 
 def update_project(db: Database, project_id: int, **fields: Any) -> None:
     allowed = {"name", "manufacturing_facility", "reaction_facility", "build_components",
-               "build_reactions", "notes"}
+               "build_reactions", "notes", "price_side"}
     sets = {k: v for k, v in fields.items() if k in allowed}
     if not sets:
         return
@@ -420,10 +443,18 @@ def build_plan(db: Database, sde: SDE, project: dict, facilities: dict[str, Faci
     adjusted = {r["type_id"]: r["adjusted_price"] or 0.0
                 for r in db.query("SELECT type_id, adjusted_price FROM prices")}
     market = estimate_prices(db)
+    # Project switch buy/sell/split: components and materials only; the
+    # finished products keep the Impostazioni price (or their override).
+    column = side_column(db, project.get("price_side"))
+    components = side_prices(db, column) if column else {}
 
     def price(type_id: int) -> float:
         p = opts.get(type_id, {}).get("price")
-        return float(p) if p is not None else market.get(type_id, 0.0)
+        if p is not None:
+            return float(p)
+        if type_id not in roots and type_id in components:
+            return components[type_id]
+        return market.get(type_id, 0.0)
 
     def one_job(bp_id: int, runs: int, me: int, te: int, f: Optional[FacilityProfile],
                 activity: str) -> dict:

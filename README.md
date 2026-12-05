@@ -556,7 +556,10 @@ set there (`JANICE_API_KEY` in `.env` is a fallback). Janice is called with
 `POST /api/rest/v2/pricer?market=<id>` and header `X-ApiKey`; prices are kept
 in `janice_prices` for an hour, refreshed hourly in the background for
 everything valued and on opening a project or blueprint page; items Janice
-doesn't price fall back to ESI. All estimates read the SQLite view
+doesn't price fall back to ESI. In a project the *Valore componenti* switch
+(Impostazioni / Buy / Sell / Split, saved per project, Janice only) re-prices
+components and materials without touching the setting; finished products keep
+the settings price. All estimates read the SQLite view
 `est_prices`, rebuilt when the setting changes. Job install costs always use
 CCP's adjusted price, as the game does.
 

@@ -48,6 +48,15 @@
 {% if plan.needs_manufacturing_facility %}<div class="notice">Nessuna struttura salvata per manufacture: calcolo come stazione NPC, senza bonus e senza costo del job.</div>{% endif %}
 {% if plan.needs_reaction_facility %}<div class="notice">Ci sono reazioni ma nessuna struttura salvata che le possa fare: niente bonus e niente costo del job per quelle.</div>{% endif %}
 {% for w in plan.warnings %}<div class="notice err">{{ w }}</div>{% endfor %}
+{% set side = project.price_side if price_settings.use_janice else none %}
+<form method="post" action="/industria/progetti/{{ project.id }}/prezzi" class="price-switch" id="prezzi">
+  <span class="muted small">Valore componenti</span>
+  <div class="seg" role="group" aria-label="Prezzi dei componenti">
+    <button type="submit" name="side" value="" class="{{ 'on' if not side }}" title="Come in Impostazioni: {{ price_settings.label }}">Impostazioni</button>
+    {% for k, label in price_sides.items() %}<button type="submit" name="side" value="{{ k }}" class="{{ 'on' if side == k }}"{{ ' disabled' if not price_settings.use_janice }}>{{ label }}</button>{% endfor %}
+  </div>
+  <span class="muted small">{% if not price_settings.use_janice %}Buy/sell/split richiedono Janice (⚙ Impostazioni): ESI dà solo il prezzo medio.{% elif side %}{{ price_sides[side] }} Janice {{ 'media top 5' if price_settings.janice_kind.endswith('top5') else 'immediato' }} per componenti e materiali; il prodotto finito resta a {{ price_settings.label }}.{% else %}{{ price_settings.label }}{% endif %}</span>
+</form>
 <div class="grid g7" style="margin-bottom:18px">
   <div class="tile"><div class="k">Costo build</div><div class="v">{{ plan.build_cost|isk }}</div><div class="s">tutto compreso</div></div>
   <div class="tile"><div class="k">Acquisti</div><div class="v">{{ plan.raw_value|isk }}</div><div class="s">materiali da comprare</div></div>

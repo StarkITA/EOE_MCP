@@ -164,3 +164,30 @@ def test_project_times(ienv, sde):
     # Three copies (4 + 4 + 2 runs) run in parallel; job time counts all of them.
     assert plan["time_jobs"] == pytest.approx(titan["time_seconds"]
                                               + plates["time_seconds"] * 10 / 4)
+
+
+def test_project_buy_sell_switch(iweb, ienv, sde):
+    client, _ = iweb
+    db = ienv["db"]
+    pid = ind.create_project(db, "Rifters", None, None, False, False)
+    ind.add_item(db, pid, 587, 1)
+    page = client.get(f"/industria/progetti/{pid}").text
+    assert 'action="/industria/progetti/%d/prezzi"' % pid in page and "richiedono Janice" in page
+    pricing.save(db, "janice", 2, "split_top5", key="KEY-123456789")
+    pricing.refresh(db, [34, 35, 36, 587], session=FakeJanice({34: 5.0, 587: 1000.0}))
+
+    def trit_price():
+        plan = ind.build_plan(db, sde, ind.get_project(db, pid), {}, {})
+        return (next(r["unit_price"] for r in plan["raw"] if r["type_id"] == 34),
+                plan["sell_value"])
+
+    assert trit_price() == (pytest.approx(5.0), pytest.approx(1000.0))   # split top 5
+    client.post(f"/industria/progetti/{pid}/prezzi", data={"side": "sell"})
+    assert ind.get_project(db, pid)["price_side"] == "sell"
+    # Materials at sell (top 5), finished product still at the settings price.
+    assert trit_price() == (pytest.approx(6.0), pytest.approx(1000.0))
+    client.post(f"/industria/progetti/{pid}/prezzi", data={"side": "buy"})
+    assert trit_price()[0] == pytest.approx(4.0)
+    assert 'value="buy" class="on"' in client.get(f"/industria/progetti/{pid}").text
+    client.post(f"/industria/progetti/{pid}/prezzi", data={"side": ""})
+    assert ind.get_project(db, pid)["price_side"] is None
