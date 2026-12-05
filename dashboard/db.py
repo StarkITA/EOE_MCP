@@ -204,6 +204,25 @@ CREATE TABLE IF NOT EXISTS prices (
     adjusted_price   REAL
 );
 
+-- Janice appraisal prices (janice.e-351.com), used for estimates when the
+-- price source setting is "janice". Cleared when the Janice market changes.
+CREATE TABLE IF NOT EXISTS janice_prices (
+    type_id          INTEGER PRIMARY KEY,
+    buy_immediate    REAL,
+    sell_immediate   REAL,
+    split_immediate  REAL,
+    buy_top5         REAL,
+    sell_top5        REAL,
+    split_top5       REAL,
+    updated          TEXT NOT NULL
+);
+
+-- Dashboard settings edited on the Impostazioni page (key -> value).
+CREATE TABLE IF NOT EXISTS app_settings (
+    key              TEXT PRIMARY KEY,
+    value            TEXT
+);
+
 CREATE TABLE IF NOT EXISTS names (
     id               INTEGER PRIMARY KEY,
     name             TEXT NOT NULL,
@@ -221,6 +240,9 @@ CREATE TABLE IF NOT EXISTS sync_state (
 );
 """
 
+
+JANICE_COLUMNS = ("buy_immediate", "sell_immediate", "split_immediate",
+                  "buy_top5", "sell_top5", "split_top5")
 
 # Columns added after a table first shipped: (table, column, declaration).
 MIGRATIONS = [
@@ -243,6 +265,34 @@ class Database:
                 cols = {r[1] for r in conn.execute(f"PRAGMA table_info({table})")}
                 if column not in cols:
                     conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {decl}")
+            row = conn.execute("SELECT value FROM app_settings WHERE key = 'price_view'").fetchone()
+            self._create_price_view(conn, row[0] if row else "")
+
+    @staticmethod
+    def _create_price_view(conn: sqlite3.Connection, column: str) -> None:
+        """est_prices(type_id, price): the price every estimate uses.
+
+        column = "" for ESI (CCP average price, else adjusted price), or a
+        janice_prices column; Janice falls back to ESI where it has no price.
+        """
+        conn.execute("DROP VIEW IF EXISTS est_prices")
+        if column in JANICE_COLUMNS:
+            conn.execute(f"""CREATE VIEW est_prices AS
+                SELECT p.type_id AS type_id,
+                       COALESCE(NULLIF(j.{column}, 0), p.average_price, p.adjusted_price, 0) AS price
+                FROM prices p LEFT JOIN janice_prices j ON j.type_id = p.type_id
+                UNION ALL
+                SELECT j.type_id, j.{column} FROM janice_prices j
+                WHERE j.type_id NOT IN (SELECT type_id FROM prices) AND j.{column} > 0""")
+        else:
+            conn.execute("""CREATE VIEW est_prices AS
+                SELECT type_id, COALESCE(average_price, adjusted_price, 0) AS price FROM prices""")
+
+    def set_price_view(self, column: str) -> None:
+        with self.connect() as conn:
+            conn.execute("INSERT OR REPLACE INTO app_settings(key, value) VALUES ('price_view', ?)",
+                         (column,))
+            self._create_price_view(conn, column)
 
     def _conn(self) -> sqlite3.Connection:
         conn = getattr(self._local, "conn", None)

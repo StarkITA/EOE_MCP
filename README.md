@@ -540,12 +540,25 @@ assets, mining and blueprints 1 h, cost indices 1 h, prices 6 h; contract items 
 time. Wallet and asset value are snapshotted daily for the wealth chart.
 
 **How income is counted.** Income = positive journal entries plus the mining
-ledger valued at CCP's average price; expenses = negative entries. Escrow,
+ledger valued at the estimate price (see *Prices*); expenses = negative entries. Escrow,
 contract deposits and their refunds ("Neutro") and transfers between your own
 characters are left out of both. Market income is gross sales (no cost basis).
 Ref types are grouped into activities in `dashboard/categories.py`. Active
 hours = distinct UTC hours with at least one income entry. Asset value uses
-CCP's average price; blueprint copies count as zero.
+the estimate price; blueprint copies count as zero.
+
+**Prices (Impostazioni).** The ⚙ next to the character name opens the
+settings page. Estimates (assets, mining, contract items, project costs and
+sell value, ME research savings) use either CCP's average price from ESI
+(default) or [Janice](https://janice.e-351.com): market (Jita 4-4, Amarr, …),
+price kind (buy/sell/split, immediate or top-5 average) and the API key are
+set there (`JANICE_API_KEY` in `.env` is a fallback). Janice is called with
+`POST /api/rest/v2/pricer?market=<id>` and header `X-ApiKey`; prices are kept
+in `janice_prices` for an hour, refreshed hourly in the background for
+everything valued and on opening a project or blueprint page; items Janice
+doesn't price fall back to ESI. All estimates read the SQLite view
+`est_prices`, rebuilt when the setting changes. Job install costs always use
+CCP's adjusted price, as the game does.
 
 **Login.** "Accedi con EVE Online" on `/login`. Only characters already in
 `tokens.json` can log in; once logged in, "Aggiungi personaggio" links more.

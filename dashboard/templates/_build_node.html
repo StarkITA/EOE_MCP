@@ -18,6 +18,7 @@
     <div class="bnode-stat"><div class="k">{{ 'Costo build' if n.building else 'Costo acquisto' }}</div><div class="v">{{ n.cost|isk }}</div></div>
     <div class="bnode-stat"><div class="k">Install</div><div class="v">{{ n.install|isk if n.building else '—' }}</div></div>
     <div class="bnode-stat"><div class="k">BPC</div><div class="v">{{ n.bpc|isk if n.building and n.bpc else '—' }}</div></div>
+    <div class="bnode-stat"><div class="k">Tempo</div><div class="v"{% if n.building %} title="{% if j.result.batches|length > 1 %}{{ 'tutti i job in sequenza sul BPO' if j.result.sequential else 'un job, le copie in parallelo' }}{% else %}un job{% endif %}"{% endif %}>{{ j.result.time if n.building else '—' }}</div></div>
     {% if n.is_root %}<div class="bnode-stat"><div class="k">Profitto</div><div class="v {{ 'pos' if n.profit > 0 else 'neg' }}">{{ n.profit|isk }}</div></div>{% endif %}
 
     <div class="bnode-controls">

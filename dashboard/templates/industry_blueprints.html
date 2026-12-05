@@ -14,6 +14,7 @@
   </form>
 </div>
 {% include "_industry_tabs.html" %}
+{% if price_error %}<div class="notice err">{{ price_error }}</div>{% endif %}
 <div class="grid g4">
   <div class="tile"><div class="k">BPO</div><div class="v">{{ totals.bpo }}</div><div class="s">originali posseduti</div></div>
   <div class="tile"><div class="k">BPC</div><div class="v">{{ totals.bpc }}</div><div class="s">copie</div></div>

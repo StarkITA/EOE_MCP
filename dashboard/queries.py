@@ -21,7 +21,7 @@ from dashboard.db import Database
 OWN = "(SELECT character_id FROM characters)"
 COUNTED = (f"j.category != 'Neutro' AND NOT (COALESCE(j.first_party_id, 0) IN {OWN} "
            f"AND COALESCE(j.second_party_id, 0) IN {OWN}) AND j.character_id IN {OWN}")
-MINING_VALUE = "m.quantity * COALESCE(p.average_price, p.adjusted_price, 0)"
+MINING_VALUE = "m.quantity * COALESCE(p.price, 0)"
 
 MONTHS_IT = ["gennaio", "febbraio", "marzo", "aprile", "maggio", "giugno", "luglio",
              "agosto", "settembre", "ottobre", "novembre", "dicembre"]
@@ -129,7 +129,7 @@ def income_rows(db: Database, ym: str, category: Optional[str] = None,
         WHERE j.date >= :start AND j.date < :end AND j.amount > 0 AND {COUNTED}
         UNION ALL
         SELECT m.character_id, 'Mining', m.date, {MINING_VALUE}, 0
-        FROM mining m LEFT JOIN prices p ON p.type_id = m.type_id
+        FROM mining m LEFT JOIN est_prices p ON p.type_id = m.type_id
         WHERE m.date >= :start AND m.date < :end AND m.character_id IN {OWN}
     """
     rows = [dict(r) for r in db.query(sql, {"start": start, "end": end})]
@@ -418,9 +418,9 @@ def asset_view(db: Database, character_id: Optional[int] = None,
     rows = [dict(r) for r in db.query(
         f"""SELECT a.*, COALESCE(n.name, '#' || a.type_id) AS type_name,
                    CASE WHEN a.is_blueprint_copy = 1 THEN 0
-                        ELSE COALESCE(p.average_price, p.adjusted_price, 0) END AS price
+                        ELSE COALESCE(p.price, 0) END AS price
             FROM assets a LEFT JOIN names n ON n.id = a.type_id
-            LEFT JOIN prices p ON p.type_id = a.type_id
+            LEFT JOIN est_prices p ON p.type_id = a.type_id
             WHERE a.character_id IN {OWN}""")]
     parent = {r["item_id"]: r["location_id"] for r in rows}
 
@@ -550,9 +550,9 @@ def contract_view(db: Database, ym: str, character_id: Optional[int] = None) -> 
                 g["contract"] = c
                 for it in db.query(
                     """SELECT ci.*, COALESCE(n.name, '#' || ci.type_id) AS type_name,
-                              COALESCE(p.average_price, p.adjusted_price, 0) AS price
+                              COALESCE(p.price, 0) AS price
                        FROM contract_items ci LEFT JOIN names n ON n.id = ci.type_id
-                       LEFT JOIN prices p ON p.type_id = ci.type_id
+                       LEFT JOIN est_prices p ON p.type_id = ci.type_id
                        WHERE ci.contract_id = ? ORDER BY ci.quantity * price DESC""", (key,)):
                     (g["items_given"] if it["is_included"] else g["items_asked"]).append(dict(it))
         if g["contract"] is None and g["entries"]:

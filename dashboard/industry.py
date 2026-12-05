@@ -169,6 +169,12 @@ def facility_view(sde: Optional[SDE], f: FacilityProfile) -> dict[str, Any]:
     }
 
 
+def estimate_prices(db: Database) -> dict[int, float]:
+    """Unit prices for estimates, from the source chosen in Impostazioni."""
+    return {r["type_id"]: r["price"] or 0.0
+            for r in db.query("SELECT type_id, price FROM est_prices")}
+
+
 # ── owned blueprints ────────────────────────────────────────────
 
 @dataclass
@@ -413,8 +419,7 @@ def build_plan(db: Database, sde: SDE, project: dict, facilities: dict[str, Faci
     cost_index = _cost_indices(db)
     adjusted = {r["type_id"]: r["adjusted_price"] or 0.0
                 for r in db.query("SELECT type_id, adjusted_price FROM prices")}
-    market = {r["type_id"]: r["average_price"] or 0.0
-              for r in db.query("SELECT type_id, average_price FROM prices")}
+    market = estimate_prices(db)
 
     def price(type_id: int) -> float:
         p = opts.get(type_id, {}).get("price")
@@ -634,7 +639,30 @@ def build_plan(db: Database, sde: SDE, project: dict, facilities: dict[str, Faci
     build_cost = sum(n["cost"] for n in tree)
     sell = sum(n["sell"] for n in tree)
     job_list = sorted(jobs.values(), key=lambda j: j.depth)
+
+    # Time: the longest chain of jobs (each waits for the components it uses,
+    # independent jobs in parallel), and the sum of every job's duration.
+    chain: dict[int, float] = {}
+
+    def longest(type_id: int, stack: frozenset) -> float:
+        if type_id in chain:
+            return chain[type_id]
+        job = jobs[type_id]
+        below = [longest(m["type_id"], stack | {type_id}) for m in job.result["materials"]
+                 if m["type_id"] in jobs and m["type_id"] not in stack]
+        chain[type_id] = job.result.get("time_seconds", 0) + max(below, default=0)
+        return chain[type_id]
+
+    def job_seconds(job: Job) -> float:
+        res = job.result
+        if res.get("sequential", True) or len(res.get("batches", [])) <= 1:
+            return res.get("time_seconds", 0)
+        return res.get("time_seconds", 0) * job.runs / res["batches"][0]  # copies in parallel
+
+    time_chain = max((longest(t, frozenset()) for t in roots if t in jobs), default=0)
     return {
+        "time_chain": time_chain,
+        "time_jobs": sum(job_seconds(j) for j in job_list),
         "jobs": job_list,
         "tree": tree,
         "blueprints": blueprints,
@@ -802,8 +830,7 @@ def default_manufacturing_facility(facilities: dict[str, FacilityProfile]) -> Op
 
 def research_context(db: Database) -> dict[str, Any]:
     return {
-        "prices": {r["type_id"]: r["average_price"] or 0.0
-                   for r in db.query("SELECT type_id, average_price FROM prices")},
+        "prices": estimate_prices(db),
         "adjusted": {r["type_id"]: r["adjusted_price"] or 0.0
                      for r in db.query("SELECT type_id, adjusted_price FROM prices")},
         "cost_index": _cost_indices(db),

@@ -40,6 +40,8 @@ a:hover { text-decoration: underline; }
 .me { display: flex; align-items: center; gap: 10px; color: var(--muted); font-size: 13px; }
 .me img { width: 28px; height: 28px; border: 1px solid var(--line); }
 .me form { margin: 0; }
+.settings-link { color: var(--muted); font-size: 18px; line-height: 1; padding: 4px 6px; border: 1px solid transparent; text-decoration: none; }
+.settings-link:hover, .settings-link.on { color: var(--accent); border-color: var(--line); }
 
 main { max-width: 1400px; margin: 0 auto; padding: 24px 28px 60px; }
 .head { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px;
@@ -194,6 +196,8 @@ form.filters label.check { display: flex; align-items: center; gap: 6px; font-si
 tr.dim td { opacity: .55; }
 .has-tip { cursor: help; }
 .g6 { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+.g7 { grid-template-columns: repeat(7, minmax(0, 1fr)); }
+@media (max-width: 1300px) { .g7 { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
 @media (max-width: 1200px) { .g6 { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
 .btree { display: flex; flex-direction: column; gap: 8px; }
 .bnode { border: 1px solid var(--line); background: rgba(255, 255, 255, .015); }

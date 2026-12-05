@@ -20,6 +20,7 @@ from eve_esi.client import ESIClient, ESIError
 from eve_esi.config import AppConfig
 from eve_esi.endpoints import history, universe
 
+from dashboard import pricing
 from dashboard.categories import categorize
 from dashboard.db import Database
 
@@ -58,6 +59,7 @@ DATASETS: list[Dataset] = [
 DATASET_BY_NAME = {d.name: d for d in DATASETS}
 PRICES_INTERVAL = 6 * 3600
 COST_INDEX_INTERVAL = 3600
+JANICE_INTERVAL = 3600
 SYSTEMS_INTERVAL = 7 * 24 * 3600
 ERROR_RETRY = 10 * 60
 SCOPE_RETRY = 6 * 3600
@@ -131,6 +133,18 @@ class Syncer:
                              (character_id,))
         self._wake.set()
 
+    def trigger_dataset(self, dataset: str, character_id: int = GLOBAL) -> None:
+        """Make one dataset due now and wake the thread."""
+        with self.db.connect() as conn:
+            conn.execute("UPDATE sync_state SET next_due = NULL "
+                         "WHERE character_id = ? AND dataset = ?", (character_id, dataset))
+        self._wake.set()
+
+    def refresh_asset_values(self) -> None:
+        """Re-value today's asset snapshot of every character (prices changed)."""
+        for (char_id,) in self.db.query("SELECT character_id FROM characters"):
+            self._update_assets_value(char_id)
+
     def _loop(self) -> None:
         while not self._stop.is_set():
             try:
@@ -154,6 +168,11 @@ class Syncer:
             public = self.client_factory(config, None)
             if self._due(GLOBAL, "prices"):
                 self._run(GLOBAL, "prices", lambda: self._sync_prices(public))
+            if pricing.load(self.db).use_janice and self._due(GLOBAL, "janice"):
+                if self._run(GLOBAL, "janice", lambda: self._sync_janice(),
+                             min_interval=JANICE_INTERVAL):
+                    for char_id in tokens:
+                        self._update_assets_value(char_id)
             if self._due(GLOBAL, "systems"):
                 self._run(GLOBAL, "systems", lambda: self._sync_systems(public),
                           min_interval=SYSTEMS_INTERVAL)
@@ -260,6 +279,11 @@ class Syncer:
                  for p in res.data or []],
             )
         return res.expires
+
+    def _sync_janice(self) -> Optional[datetime]:
+        """Janice prices for everything the dashboard values (see pricing.refresh)."""
+        pricing.refresh(self.db)
+        return None
 
     def _sync_systems(self, client: ESIClient) -> Optional[datetime]:
         """Solar system names, for the system search autocomplete."""
@@ -432,8 +456,8 @@ class Syncer:
 
     def _update_assets_value(self, char_id: int) -> None:
         value = self.db.scalar(
-            """SELECT SUM(a.quantity * COALESCE(p.average_price, p.adjusted_price, 0))
-               FROM assets a LEFT JOIN prices p ON p.type_id = a.type_id
+            """SELECT SUM(a.quantity * COALESCE(p.price, 0))
+               FROM assets a LEFT JOIN est_prices p ON p.type_id = a.type_id
                WHERE a.character_id = ? AND a.is_blueprint_copy = 0""",
             (char_id,), default=0.0)
         today = utcnow().strftime("%Y-%m-%d")
