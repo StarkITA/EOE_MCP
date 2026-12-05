@@ -1473,20 +1473,13 @@ def main():
 
     import uvicorn
     from urllib.parse import urlparse
-    from mcp.server.transport_security import TransportSecuritySettings
-
     mcp.settings.host = settings.host
     mcp.settings.port = settings.port
-    if settings.allowed_hosts:
-        mcp.settings.transport_security = TransportSecuritySettings(
-            enable_dns_rebinding_protection=True,
-            allowed_hosts=settings.allowed_hosts,
-            allowed_origins=settings.allowed_origins,
-        )
-    elif settings.host not in ("127.0.0.1", "localhost", "::1"):
-        # Behind a reverse proxy the Host header is the public domain.
-        mcp.settings.transport_security = TransportSecuritySettings(
-            enable_dns_rebinding_protection=False)
+    from eve_esi.remote import transport_security_for
+    security, description = transport_security_for(settings)
+    if security is not None:
+        mcp.settings.transport_security = security
+    print(description, file=sys.stderr)
 
     # The SSO callback is served on the path of callback_url, unless the reverse
     # proxy rewrites paths (EVE_MCP_CALLBACK_PATH).

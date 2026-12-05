@@ -199,3 +199,47 @@ def test_callback_forward_without_scheme(monkeypatch):
     monkeypatch.setenv("EVE_DASHBOARD_PUBLIC_URL", "dash.example")
     r = client.get("/callback?code=abc&state=dash-xyz")
     assert r.headers["location"] == "https://dash.example/auth/callback?code=abc&state=dash-xyz"
+
+
+def test_allowed_hosts_accept_port_and_scheme_variants():
+    from eve_esi.remote import expand_allowed_hosts
+    assert expand_allowed_hosts(["Eve.Example.com", "https://x.example.org/", "y.example.net:8443"]) == [
+        "eve.example.com", "eve.example.com:*", "x.example.org", "x.example.org:*", "y.example.net:8443"]
+
+
+@pytest.mark.parametrize("hosts,host,expected", [
+    ([], "0.0.0.0", False),            # behind a proxy: no Host validation
+    (["*"], "0.0.0.0", False),
+    (["eve.example.com"], "0.0.0.0", True),
+])
+def test_transport_security_modes(hosts, host, expected):
+    from eve_esi.remote import transport_security_for
+    sec, _ = transport_security_for(RemoteSettings(transport="streamable-http", host=host,
+                                                   allowed_hosts=hosts, auth_token="x"))
+    assert sec.enable_dns_rebinding_protection is expected
+    if expected:
+        assert "eve.example.com:*" in sec.allowed_hosts
+        assert "https://claude.ai" in sec.allowed_origins
+
+
+def test_host_validation_end_to_end():
+    """Requests through a proxy with the public Host (with or without port) pass;
+    an unknown Host gets mcp's 421."""
+    from mcp.server.fastmcp import FastMCP
+    from eve_esi.remote import transport_security_for
+
+    sec, _ = transport_security_for(RemoteSettings(transport="streamable-http", host="0.0.0.0",
+                                                   allowed_hosts=["eve.example.com"], auth_token="x"))
+    server = FastMCP("t", transport_security=sec)
+    body = {"jsonrpc": "2.0", "id": 1, "method": "initialize",
+            "params": {"protocolVersion": "2025-06-18", "capabilities": {},
+                       "clientInfo": {"name": "t", "version": "1"}}}
+    headers = {"Accept": "application/json, text/event-stream", "Content-Type": "application/json"}
+    with TestClient(server.streamable_http_app()) as client:
+        for host, status in [("eve.example.com", 200), ("eve.example.com:443", 200),
+                             ("172.18.0.1:12430", 421)]:
+            r = client.post("/mcp", json=body, headers={**headers, "Host": host})
+            assert r.status_code == status, (host, r.status_code, r.text)
+        r = client.post("/mcp", json=body,
+                        headers={**headers, "Host": "eve.example.com", "Origin": "https://claude.ai"})
+        assert r.status_code == 200
