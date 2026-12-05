@@ -1026,3 +1026,72 @@ def blueprint_catalogue(db: Database, sde: Optional[SDE], owned: dict[int, list[
         })
     rows.sort(key=lambda r: (not r["bpos"], r["name"]))
     return rows
+
+
+# ── industry jobs (ESI history) ─────────────────────────────────
+
+ACTIVITIES = {1: N_("Manufacture"), 3: N_("Ricerca TE"), 4: N_("Ricerca ME"), 5: N_("Copia"),
+              7: N_("Reverse engineering"), 8: N_("Invenzione"), 9: N_("Reazione"),
+              11: N_("Reazione")}
+JOB_STATES = {"active": N_("in corso"), "paused": N_("in pausa"), "ready": N_("pronto"),
+              "delivered": N_("consegnato"), "cancelled": N_("annullato"),
+              "reverted": N_("annullato")}
+
+
+def job_state(status: Optional[str], end_date: Optional[str], now: Optional[str] = None) -> str:
+    """ESI keeps a finished job "active" until someone delivers it: show it as ready."""
+    now = now or datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    if status == "active" and end_date and end_date <= now:
+        return "ready"
+    return status or "active"
+
+
+def industry_jobs(db: Database, sde: Optional[SDE] = None, character_id: Optional[int] = None,
+                  state: str = "", activity: Optional[int] = None, q: str = "",
+                  limit: int = 500) -> dict[str, Any]:
+    """Jobs of the linked characters, newest first, with what the journal charged
+    for each one (entries whose context is the job id)."""
+    where: list[str] = ["j.character_id IN (SELECT character_id FROM characters)"]  # linked only
+    params: list[Any] = []
+    if character_id:
+        where.append("j.character_id = ?")
+        params.append(character_id)
+    if activity in (9, 11):
+        where.append("j.activity_id IN (9, 11)")
+    elif activity:
+        where.append("j.activity_id = ?")
+        params.append(activity)
+    rows = db.query(
+        f"""SELECT j.*, c.name AS character_name, f.name AS facility_name,
+                   p.name AS product_name, b.name AS blueprint_name,
+                   (SELECT -SUM(amount) FROM journal jo WHERE jo.context_id_type = 'industry_job_id'
+                      AND jo.context_id = j.job_id AND jo.amount < 0) AS charged
+            FROM industry_jobs j
+            LEFT JOIN characters c ON c.character_id = j.character_id
+            LEFT JOIN names f ON f.id = j.facility_id
+            LEFT JOIN names p ON p.id = j.product_type_id
+            LEFT JOIN names b ON b.id = j.blueprint_type_id
+            WHERE {" AND ".join(where)} ORDER BY j.start_date DESC""", params)
+    now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    out = []
+    for r in rows:
+        d = dict(r)
+        d["state"] = job_state(r["status"], r["end_date"], now)
+        pid = r["product_type_id"] or r["blueprint_type_id"]
+        d["product_name"] = ((sde.type_name(pid) if sde and pid else None) or r["product_name"]
+                             or (f"#{pid}" if pid else "—"))
+        d["activity"] = t(ACTIVITIES.get(r["activity_id"], N_("Altro")))
+        d["state_label"] = t(JOB_STATES.get(d["state"], N_("in corso")))
+        d["facility_name"] = r["facility_name"] or (f"#{r['facility_id']}" if r["facility_id"] else "")
+        out.append(d)
+    if state == "open":
+        out = [d for d in out if d["state"] in ("active", "paused", "ready")]
+    elif state:
+        out = [d for d in out if d["state"] == state or (state == "cancelled" and d["state"] == "reverted")]
+    if q:
+        out = [d for d in out if q in d["product_name"].lower()]
+    open_jobs = [d for d in out if d["state"] in ("active", "paused", "ready")]
+    return {"rows": out[:limit], "total": len(out),
+            "open": len(open_jobs), "ready": sum(1 for d in out if d["state"] == "ready"),
+            "cost": sum(d["cost"] or 0 for d in out),
+            "charged": sum(d["charged"] or 0 for d in out)}

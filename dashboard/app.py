@@ -970,6 +970,26 @@ def create_app(
                       q=q, kind=kind, todo=todo, fmt_dur=ind.format_duration, **data)
 
     @page
+    async def jobs_page(request: Request) -> Response:
+        qp = request.query_params
+        char = _int(qp.get("char"))
+        state = qp.get("state", "")
+        if state not in ("", "open", "ready", "delivered", "cancelled"):
+            state = ""
+        activity = _int(qp.get("activity"))
+        q = (qp.get("q") or "").strip().lower()[:80]
+
+        def build() -> dict:
+            sde, sde_error = _sde_or_error()
+            return {"jobs": ind.industry_jobs(db, sde, char, state, activity, q),
+                    "chars": queries.characters(db), "sde_error": sde_error,
+                    "activities": sorted({(k if k != 11 else 9): t(v)
+                                          for k, v in ind.ACTIVITIES.items()}.items())}
+        data = await anyio.to_thread.run_sync(build)
+        return render(request, "industry_jobs.html", section="job", char=char, state=state,
+                      activity=activity, q=q, **data)
+
+    @page
     async def blueprint_detail(request: Request) -> Response:
         type_id = request.path_params["type_id"]
         qp = request.query_params
@@ -1046,6 +1066,7 @@ def create_app(
         Route("/industria/strutture/salva", facility_save, methods=["POST"]),
         Route("/industria/strutture/elimina", facility_delete, methods=["POST"]),
         Route("/industria/blueprint", blueprints_page),
+        Route("/industria/job", jobs_page),
         Route("/industria/blueprint/{type_id:int}", blueprint_detail),
         Mount("/static", StaticFiles(directory=HERE / "static"), name="static"),
     ]

@@ -481,7 +481,7 @@ counterparty, items given/asked, linked journal entries), Asset (value by charac
 location, top items, search), Industria (see below), Personaggi (linked
 characters, sync status, missing scopes, add/unlink, sync now).
 
-**Industria.** Three tabs:
+**Industria.** Four tabs:
 - *Progetti*: named build projects with a **build tree**. Every component
   can be bought or built ("Costruisci invece" / "✓ Costruisco", or "Costruisci
   tutti i sotto" for a whole branch); built nodes take their own ME/TE,
@@ -527,6 +527,13 @@ characters, sync status, missing scopes, add/unlink, sync now).
   Metallurgy 5 and Advanced Industry 5, the engineering complex hull bonus
   and research rigs; job cost = ME research cost index + tax + SCC 4% on
   0.02 x EIV per level step (EVE University formulas).
+- *Job*: personal industry jobs of every linked character (scope
+  `esi-industry.read_character_jobs.v1`), completed ones included. ESI keeps
+  finished jobs for about 90 days, so the sync stores them and the history
+  grows from the first sync with the scope. Filters by character, state
+  (open, ready to deliver, delivered, cancelled), activity and product; the
+  Journal column sums the wallet entries linked to the job id, next to the
+  ESI install cost. First step of the real project costs.
 - The system field of the structure search and the product field of a
   project autocomplete (solar system names synced weekly from ESI; products
   from the SDE).

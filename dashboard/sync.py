@@ -38,6 +38,7 @@ SCOPE_STRUCTURES = "esi-universe.read_structures.v1"
 SCOPE_CONTRACTS = "esi-contracts.read_character_contracts.v1"
 SCOPE_BLUEPRINTS = "esi-characters.read_blueprints.v1"
 SCOPE_SKILLS = "esi-skills.read_skills.v1"
+SCOPE_JOBS = "esi-industry.read_character_jobs.v1"
 ITEMS_PER_PASS = 50  # contract item lookups per character per pass
 
 
@@ -59,6 +60,7 @@ DATASETS: list[Dataset] = [
     Dataset("contracts", N_("Contratti"), SCOPE_CONTRACTS, 30 * 60),
     Dataset("blueprints", N_("Blueprint"), SCOPE_BLUEPRINTS, 60 * 60),
     Dataset("skills", N_("Skill"), SCOPE_SKILLS, 6 * 60 * 60),
+    Dataset("industry_jobs", N_("Job industriali"), SCOPE_JOBS, 15 * 60),
 ]
 DATASET_BY_NAME = {d.name: d for d in DATASETS}
 PRICES_INTERVAL = 6 * 3600
@@ -326,6 +328,23 @@ class Syncer:
             )
         return res.expires
 
+    JOB_COLUMNS = ("installer_id", "activity_id", "blueprint_id", "blueprint_type_id",
+                   "product_type_id", "runs", "licensed_runs", "successful_runs", "cost",
+                   "status", "facility_id", "station_id", "output_location_id", "start_date",
+                   "end_date", "completed_date", "probability")
+
+    def _sync_industry_jobs(self, client: ESIClient, char_id: int) -> Optional[datetime]:
+        res = history.industry_jobs(client)
+        cols = self.JOB_COLUMNS
+        with self.db.connect() as conn:
+            conn.executemany(
+                f"""INSERT INTO industry_jobs(job_id, character_id, {", ".join(cols)})
+                    VALUES (?, ?, {", ".join("?" * len(cols))})
+                    ON CONFLICT(job_id) DO UPDATE SET character_id = excluded.character_id,
+                    {", ".join(f"{k} = excluded.{k}" for k in cols)}""",
+                [(j["job_id"], char_id, *(j.get(k) for k in cols)) for j in res.data or []])
+        return res.expires
+
     def _sync_skills(self, client: ESIClient, char_id: int) -> Optional[datetime]:
         res = history.skills(client)
         rows = (res.data or {}).get("skills", [])
@@ -514,6 +533,9 @@ class Syncer:
                  UNION SELECT second_party_id FROM journal WHERE NOT (second_party_id {NPC_IDS})
                  UNION SELECT client_id FROM transactions WHERE NOT (client_id {NPC_IDS})
                  UNION SELECT character_id FROM own_characters
+                 UNION SELECT product_type_id FROM industry_jobs
+                 UNION SELECT blueprint_type_id FROM industry_jobs
+                 UNION SELECT facility_id FROM industry_jobs
                ) WHERE id IS NOT NULL AND id NOT IN (SELECT id FROM names)""")]
         self._store_names(config, public, tokens, missing)
         self._refresh_affiliations(public, tokens)

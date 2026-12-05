@@ -131,6 +131,15 @@ def blueprints(client: ESIClient) -> Fetched:
     return _get_all(client, f"/characters/{client.character_id}/blueprints/")
 
 
+def industry_jobs(client: ESIClient) -> Fetched:
+    """Personal industry jobs, completed ones included (ESI keeps them about 90 days).
+
+    Scope: esi-industry.read_character_jobs.v1
+    """
+    return _get(client, f"/characters/{client.character_id}/industry/jobs/",
+                params={"include_completed": "true"})
+
+
 def skills(client: ESIClient) -> Fetched:
     """Trained skills: {"skills": [{"skill_id", "active_skill_level",
     "trained_skill_level", ...}], "total_sp"}. Scope: esi-skills.read_skills.v1
