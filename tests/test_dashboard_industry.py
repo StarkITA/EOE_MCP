@@ -764,3 +764,111 @@ def test_parse_isk_rejects(raw):
     with pytest.raises(ValueError):
         ind.parse_isk(raw)
 
+
+
+def test_real_costs_flow(iweb, ienv):
+    from datetime import datetime, timezone
+
+    from dashboard import real_costs
+
+    client, _ = iweb
+    db = ienv["db"]
+    r = client.post("/industria/progetti", data={
+        "name": "Rifter reali", "manufacturing_facility": "Test Sotiyo", "build_components": "1"},
+        follow_redirects=False)
+    url = r.headers["location"]
+    pid = int(url.rstrip("/").rsplit("/", 1)[1])
+    client.post(f"{url}/oggetti", data={"item": "Rifter", "quantity": "5"})
+    costs = f"{url}/costi"
+    assert "Avvia il monitoraggio" in client.get(f"{url}?tab=costi").text
+    assert db.scalar("SELECT COUNT(*) FROM industry_jobs") == 2  # synced by the fixture
+
+    month_start = datetime.now(timezone.utc).strftime("%Y-%m-01")
+    client.post(costs, data={"action": "start", "date": month_start})
+    p = ind.get_project(db, pid)
+    assert p["started_at"].startswith(month_start) and p["estimate_at_start"] > 0
+
+    # job 7001 builds the Rifter: linked by itself; the ME research job is not
+    page = client.get(f"{url}?tab=costi").text
+    rows = real_costs.entries(db, pid)
+    assert [(e["source"], e["ref_id"], e["auto"]) for e in rows] == [("job", 7001, 1)]
+    assert rows[0]["amount"] == pytest.approx(1.2e6) and "Speso finora" in page
+    # the wallet charge, once known, replaces ESI's cost
+    with db.connect() as conn:
+        conn.execute("INSERT INTO journal(id, character_id, date, ref_type, category, amount, "
+                     "context_id, context_id_type) VALUES (98, ?, ?, 'industry_job_tax', 'Industria',"
+                     " -1250000, 7001, 'industry_job_id')", (MAIN, p["started_at"]))
+    client.get(f"{url}?tab=costi")
+    assert real_costs.entries(db, pid)[0]["amount"] == pytest.approx(1.25e6)
+
+    # a market buy of Tritanium is offered; linked in part, the rest stays free
+    now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    with db.connect() as conn:
+        conn.execute("INSERT INTO transactions(transaction_id, character_id, date, type_id, "
+                     "quantity, unit_price, is_buy) VALUES (501, ?, ?, 34, 100, 6.0, 1)", (MAIN, now))
+        conn.execute("INSERT INTO contracts(contract_id, character_id, type, status, title, "
+                     "issuer_id, acceptor_id, date_completed, price, items_fetched) VALUES "
+                     "(556, ?, 'item_exchange', 'finished', 'Minerali', 2112000009, ?, ?, 1000, 1)",
+                     (MAIN, MAIN, now))
+        conn.execute("INSERT INTO contract_items VALUES (556, 1, 35, 50, 1, 0)")
+    page = client.get(f"{url}?tab=costi").text
+    assert "Da collegare" in page and 'value="link_market"' in page and "Minerali" in page
+    client.post(costs, data={"action": "link_market", "ref": "501", "char": str(MAIN),
+                             "quantity": "40"})
+    client.post(costs, data={"action": "link_market", "ref": "501", "char": str(MAIN),
+                             "quantity": "999"})  # only the free 60 are left
+    assert db.scalar("SELECT SUM(quantity) FROM project_costs WHERE source = 'market'") == 100
+    client.post(costs, data={"action": "link_contract", "ref": "556", "types": "35"})
+    assert db.scalar("SELECT amount FROM project_costs WHERE source = 'contract'") == pytest.approx(1000)
+    client.post(costs, data={"action": "manual", "kind": "build", "amount": "1,5m",
+                             "note": "BPC dal corp"})
+    client.post(costs, data={"action": "manual", "kind": "acquisition", "amount": "100",
+                             "item": "Mexallon", "quantity": "5", "note": "dal magazzino"})
+    client.post(costs, data={"action": "transport", "isk_m3": "800"})
+    assert ind.get_project(db, pid)["transport_isk_m3"] == 800
+
+    project = ind.get_project(db, pid)
+    plan = ind.build_plan(db, ind.get_sde(), project, {"test sotiyo": SOTIYO},
+                          ind.owned_blueprints(db))
+    s = real_costs.summary(db, ind.get_sde(), project, plan)
+    trit = next(i for i in s["items"] if i["type_id"] == 34)
+    assert trit["covered"] == 100 and trit["real"] == pytest.approx(600)
+    mex = next(i for i in s["items"] if i["type_id"] == 36)
+    assert mex["covered"] == 5 and mex["real"] == pytest.approx(100)
+    assert s["spent_build"] == pytest.approx(1.25e6 + 1.5e6)
+    assert s["forecast"] == pytest.approx(s["spent"] + s["remaining"])
+    page = client.get(f"{url}?tab=costi").text
+    assert "Stimato e reale" in page and "BPC dal corp" in page and "Pyerite" in page
+
+    # taking the job out: not linked again by itself; linking it by hand works
+    job_entry = db.scalar("SELECT id FROM project_costs WHERE source = 'job'")
+    client.post(costs, data={"action": "remove", "entry": str(job_entry)})
+    client.get(f"{url}?tab=costi")
+    assert not db.scalar("SELECT COUNT(*) FROM project_costs WHERE source = 'job'")
+    client.post(costs, data={"action": "link_job", "ref": "7001"})
+    assert db.scalar("SELECT COUNT(*) FROM project_costs WHERE source = 'job'") == 1
+
+    # delivered: the project closes by itself; reopened by hand it stays open
+    with db.connect() as conn:
+        conn.execute("UPDATE industry_jobs SET status = 'delivered', completed_date = ? "
+                     "WHERE job_id = 7001", (now,))
+    assert "concluso il" in client.get(f"{url}?tab=costi").text
+    assert ind.get_project(db, pid)["closed_at"] == now
+    client.post(costs, data={"action": "reopen"})
+    client.get(f"{url}?tab=costi")
+    assert ind.get_project(db, pid)["closed_at"] is None
+
+    # a second running project that builds Rifters makes new jobs ambiguous
+    pid2 = ind.create_project(db, "Altri Rifter", "Test Sotiyo", None, True, False)
+    ind.add_item(db, pid2, 587, 1)
+    real_costs.start(db, pid2, month_start, 0.0)
+    real_costs.remember_plan(db, pid2, plan)
+    with db.connect() as conn:
+        conn.execute("INSERT INTO industry_jobs(job_id, character_id, activity_id, product_type_id, "
+                     "runs, cost, status, start_date) VALUES (7003, ?, 1, 587, 1, 1000, 'active', ?)",
+                     (MAIN, now))
+    page = client.get(f"{url}?tab=costi").text
+    assert "anche un altro progetto" in page
+    assert not db.scalar("SELECT COUNT(*) FROM project_costs WHERE ref_id = 7003")
+    ind.delete_project(db, pid)
+    assert not db.scalar("SELECT COUNT(*) FROM project_costs WHERE project_id = ?", (pid,))

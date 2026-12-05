@@ -290,6 +290,8 @@ def delete_project(db: Database, project_id: int) -> None:
     with db.connect() as conn:
         conn.execute("DELETE FROM project_items WHERE project_id = ?", (project_id,))
         conn.execute("DELETE FROM project_nodes WHERE project_id = ?", (project_id,))
+        conn.execute("DELETE FROM project_costs WHERE project_id = ?", (project_id,))
+        conn.execute("DELETE FROM project_cost_dismissed WHERE project_id = ?", (project_id,))
         conn.execute("DELETE FROM projects WHERE id = ?", (project_id,))
 
 

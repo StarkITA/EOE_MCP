@@ -1,0 +1,110 @@
+{# Tab "Costi reali" of a project. Expects project, plan, costs, today #}
+{% set url = '/industria/progetti/' ~ project.id ~ '/costi' %}
+{% if not project.started_at %}
+<section class="panel">
+  <h2>{{ _('Costi reali') }}</h2>
+  <p>{{ _('Avvia il monitoraggio per registrare quanto spendi davvero per questo progetto e confrontarlo con la stima. Da quella data i job industriali che costruiscono i suoi componenti vengono collegati da soli; acquisti al mercato e contratti ti vengono proposti da collegare.') }}</p>
+  <form method="post" action="{{ url }}" class="inline">
+    <label>{{ _('Dal') }} <input type="date" name="date" value="{{ today }}" max="{{ today }}"></label>
+    <button type="submit" name="action" value="start">{{ _('Avvia il monitoraggio') }}</button>
+  </form>
+  <p class="muted small">{{ _('Se hai già cominciato, scegli la data del primo acquisto o del primo job: la dashboard guarda da lì in avanti. La stima di oggi resta come riferimento.') }}</p>
+</section>
+{% else %}
+{% set c = costs %}
+<div class="costs-bar">
+  <span>{{ _('Monitorato dal {date}', date=project.started_at[:10]) }}</span>
+  {% if project.closed_at %}<span class="status-pill ok">{{ _('concluso il {date}', date=project.closed_at[:10]) }}</span>
+  <form method="post" action="{{ url }}"><button class="ghost" name="action" value="reopen" title="{{ _('Torna a collegare job e acquisti nuovi; non si chiude più da solo') }}">{{ _('Riapri') }}</button></form>
+  {% else %}<span class="muted small">{{ _('si conclude da solo quando gli oggetti principali risultano consegnati') }}</span>
+  <form method="post" action="{{ url }}" data-confirm="{{ _('Concludere il progetto? Job e acquisti nuovi non verranno più collegati.') }}"><button class="ghost" name="action" value="close">{{ _('Concludi ora') }}</button></form>{% endif %}
+  <form method="post" action="{{ url }}" class="inline transport">
+    <label>{{ _('Trasporto ISK/m³') }} <input type="text" name="isk_m3" inputmode="decimal" data-autosubmit="empty" value="{{ '%g'|format(project.transport_isk_m3) if project.transport_isk_m3 else '' }}" placeholder="{{ _('facoltativo') }}" title="{{ _('Costo di trasporto per m³ degli oggetti comprati; vuoto = nessuno') }}"></label>
+    <input type="hidden" name="action" value="transport">
+  </form>
+</div>
+
+<div class="grid g4" style="margin-bottom:18px">
+  <div class="tile"><div class="k">{{ _('Speso finora') }}</div><div class="v accent">{{ c.spent|isk }}</div><div class="s">{{ _('acquisizione {a} · costruzione {b}', a=c.spent_acquisition|isk, b=c.spent_build|isk) }}</div></div>
+  <div class="tile"><div class="k">{{ _('Stima') }}</div><div class="v">{{ (c.estimate_start if c.estimate_start is not none else c.estimate_now)|isk }}</div><div class="s">{% if c.estimate_start is not none %}{{ _('all\'avvio · oggi {n}', n=c.estimate_now|isk) }}{% else %}{{ _('ai prezzi di oggi') }}{% endif %}</div></div>
+  <div class="tile"><div class="k">{{ _('Previsto a finire') }}</div><div class="v">{{ c.forecast|isk }}</div><div class="s">{{ _('speso + stima di quello che manca ({n})', n=c.remaining|isk) }}</div></div>
+  <div class="tile"><div class="k">{{ _('Scostamento') }}</div><div class="v {{ 'neg' if c.delta > 0 else 'pos' }}">{{ '+' if c.delta > 0 }}{{ c.delta|isk }}</div><div class="s">{% if c.delta_pct is not none %}{{ '%+.1f'|format(c.delta_pct) }}% · {% endif %}{{ _('sulla parte già fatta: {d}', d=('+' if c.covered_delta > 0 else '') ~ (c.covered_delta|isk)) }}</div></div>
+</div>
+
+{% if c.ambiguous_jobs or c.market or c.contracts %}
+<section class="panel">
+  <h2>{{ _('Da collegare') }}</h2>
+  <div class="table-scroll"><table>
+    <tr><th>{{ _('Tipo') }}</th><th>{{ _('Cosa') }}</th><th>{{ _('Data') }}</th><th>{{ _('Personaggio') }}</th><th class="num">{{ _('Importo') }}</th><th></th></tr>
+    {% for j in c.ambiguous_jobs %}
+    <tr><td>{{ _('Job') }}</td><td>{{ j.product_name }} · {{ j.runs }} run <span class="muted small">({{ _('anche un altro progetto costruisce questo prodotto') }})</span></td><td class="small">{{ j.start_date[:10] }}</td><td></td><td class="num">{{ j.cost_isk|isk }}</td>
+      <td class="num"><form method="post" action="{{ url }}" class="inline"><input type="hidden" name="ref" value="{{ j.job_id }}"><input type="hidden" name="source" value="job"><button name="action" value="link_job">{{ _('Collega') }}</button><button class="ghost" name="action" value="dismiss">{{ _('Scarta') }}</button></form></td></tr>
+    {% endfor %}
+    {% for m in c.market %}
+    <tr><td>{{ _('Mercato') }}</td><td>{{ m.type_name or ('#' ~ m.type_id) }} · {{ '{:,}'.format(m.free) }} × {{ m.unit_price|isk }}{% if m.free < m.quantity %} <span class="muted small">({{ _('{n} già in altri progetti', n='{:,}'.format(m.quantity - m.free)) }})</span>{% endif %}</td><td class="small">{{ m.date[:10] }}</td><td>{{ m.character_name or '' }}</td><td class="num">{{ (m.free * m.unit_price)|isk }}</td>
+      <td class="num"><form method="post" action="{{ url }}" class="inline"><input type="hidden" name="ref" value="{{ m.transaction_id }}"><input type="hidden" name="char" value="{{ m.character_id }}"><input type="hidden" name="source" value="market">
+        <input type="number" name="quantity" min="1" max="{{ m.free }}" value="{{ m.suggest }}" aria-label="{{ _('Quantità da collegare') }}" title="{{ _('Quantità da collegare: il resto resta libero per altri progetti') }}" style="width:110px">
+        <button name="action" value="link_market">{{ _('Collega') }}</button><button class="ghost" name="action" value="dismiss">{{ _('Scarta') }}</button></form></td></tr>
+    {% endfor %}
+    {% for k in c.contracts %}
+    <tr><td>{{ _('Contratto') }}</td><td>{{ k.title or ('#' ~ k.contract_id) }}: {% for i in k['items'] %}{{ '{:,}'.format(i.quantity) }} × {{ i.type_name }}{{ ', ' if not loop.last }}{% endfor %}{% if k['items']|length < k.received|length %} <span class="muted small">({{ _('quota del prezzo per valore') }})</span>{% endif %}</td><td class="small">{{ (k.date_completed or k.date_accepted or '')[:10] }}</td><td></td><td class="num">{{ k.amount|isk }}</td>
+      <td class="num"><form method="post" action="{{ url }}" class="inline"><input type="hidden" name="ref" value="{{ k.contract_id }}"><input type="hidden" name="source" value="contract"><input type="hidden" name="types" value="{{ k['items']|map(attribute='type_id')|join(',') }}"><button name="action" value="link_contract">{{ _('Collega') }}</button><button class="ghost" name="action" value="dismiss">{{ _('Scarta') }}</button></form></td></tr>
+    {% endfor %}
+  </table></div>
+  <p class="muted small">{{ _('Acquisti dei tuoi personaggi collegati dal {date} di oggetti che il progetto compra. Collegando una quantità minore, il resto resta disponibile per altri progetti.', date=project.started_at[:10]) }}</p>
+</section>
+{% endif %}
+
+<section class="panel">
+  <h2>{{ _('Stimato e reale, voce per voce') }}</h2>
+  <div class="table-scroll"><table>
+    <tr><th></th><th>{{ _('Voce') }}</th><th>{{ _('Tipo') }}</th><th class="num">{{ _('Necessario') }}</th><th class="num">{{ _('Coperto') }}</th><th class="num">{{ _('Stimato') }}</th><th class="num">{{ _('Reale') }}</th><th class="num">{{ _('Scostamento') }}</th><th class="num">{{ _('Manca (stima)') }}</th></tr>
+    {% for i in c['items'] %}
+    <tr>
+      <td class="icon"><img src="{{ IMAGE_SERVER }}/types/{{ i.type_id }}/icon?size=32" alt="" loading="lazy"></td>
+      <td>{{ i.name }}</td>
+      <td class="muted">{{ c.kinds[i.kind] }}</td>
+      <td class="num">{{ '{:,}'.format(i.needed) }}{{ ' run' if i.kind == 'build' }}</td>
+      <td class="num">{% if i.covered >= i.needed and i.needed %}<span class="pos">{{ '{:,}'.format(i.covered) }} ✓</span>{% else %}{{ '{:,}'.format(i.covered) }}{% endif %}</td>
+      <td class="num">{{ i.estimated|isk }}</td>
+      <td class="num">{{ i.real|isk if i.real else '—' }}</td>
+      <td class="num {{ 'neg' if i.delta > 0.5 else 'pos' if i.delta < -0.5 }}">{% if i.real or i.estimated %}{{ '+' if i.delta > 0 }}{{ i.delta|isk }}{% else %}—{% endif %}</td>
+      <td class="num">{{ i.remaining|isk if i.remaining else '—' }}</td>
+    </tr>
+    {% endfor %}
+    {% if c.transport %}<tr><td></td><td>{{ _('Trasporto') }} <span class="muted small">({{ '{:,.0f}'.format(c.volume) }} m³)</span></td><td class="muted">{{ c.kinds['acquisition'] }}</td><td></td><td></td><td class="num">—</td><td class="num">{{ c.transport|isk }}</td><td class="num neg">+{{ c.transport|isk }}</td><td></td></tr>{% endif %}
+    {% if c.other_acquisition or c.other_build %}<tr><td></td><td>{{ _('Altre voci manuali') }}</td><td class="muted">{{ c.kinds['acquisition'] }} / {{ c.kinds['build'] }}</td><td></td><td></td><td class="num">—</td><td class="num">{{ (c.other_acquisition + c.other_build)|isk }}</td><td class="num neg">+{{ (c.other_acquisition + c.other_build)|isk }}</td><td></td></tr>{% endif %}
+  </table></div>
+  <p class="muted small">{{ _('Stimato = costo della parte già coperta ai prezzi della stima di oggi (materiali) o dei job stimati (install e BPC per run). Manca = stima di quello che resta da comprare o costruire. Il costo dei job è quello addebitato nel wallet quando c\'è, altrimenti quello di ESI.') }}</p>
+</section>
+
+<section class="panel">
+  <h2>{{ _('Registro') }}</h2>
+  <div class="table-scroll"><table>
+    <tr><th>{{ _('Data') }}</th><th>{{ _('Tipo') }}</th><th>{{ _('Fonte') }}</th><th>{{ _('Voce') }}</th><th class="num">{{ _('Quantità') }}</th><th class="num">{{ _('Importo') }}</th><th></th></tr>
+    {% for e in c.entries %}
+    <tr>
+      <td class="small">{{ (e.date or '')[:10] }}</td>
+      <td class="muted">{{ c.kinds[e.kind] }}</td>
+      <td>{{ c.sources[e.source] }}{% if e.auto %} <span class="status-pill">{{ _('auto') }}</span>{% endif %}{% if e.character_name %} <span class="muted small">· {{ e.character_name }}</span>{% endif %}</td>
+      <td>{% if e.type_id %}{{ e.type_name or (sde.type_name(e.type_id) if sde else '#' ~ e.type_id) }}{% endif %}{% if e.note %} <span class="muted small">{{ e.note }}</span>{% endif %}{% if e.source == 'job' %} <span class="muted small">job {{ e.ref_id }}</span>{% endif %}</td>
+      <td class="num">{{ '{:,}'.format(e.quantity) if e.quantity else '' }}{{ ' run' if e.source == 'job' and e.quantity }}</td>
+      <td class="num">{{ e.amount|isk }}</td>
+      <td class="num"><form method="post" action="{{ url }}"><input type="hidden" name="entry" value="{{ e.id }}"><button class="ghost small" name="action" value="remove" title="{{ _('Togli dal progetto (un job tolto non viene più collegato da solo)') }}">{{ _('Togli') }}</button></form></td>
+    </tr>
+    {% else %}<tr><td colspan="7" class="muted">{{ _('Nessuna voce ancora: i job collegati e gli acquisti che colleghi compariranno qui.') }}</td></tr>{% endfor %}
+  </table></div>
+  <h3>{{ _('Aggiungi una voce a mano') }}</h3>
+  <form method="post" action="{{ url }}" class="inline manual-cost">
+    <select name="kind" aria-label="{{ _('Tipo') }}"><option value="acquisition">{{ c.kinds['acquisition'] }}</option><option value="build">{{ c.kinds['build'] }}</option></select>
+    <input type="text" name="note" placeholder="{{ _('Descrizione, es. preso dal magazzino') }}" style="flex:1">
+    <input type="text" name="item" placeholder="{{ _('Oggetto (facoltativo)') }}" list="cost-items" autocomplete="off" data-suggest="/industria/prodotti">
+    <datalist id="cost-items"></datalist>
+    <input type="text" name="quantity" placeholder="{{ _('Quantità') }}" size="8">
+    <input type="text" name="amount" placeholder="{{ _('Importo ISK, es. 2,5m') }}" inputmode="decimal" required size="14">
+    <input type="date" name="date" value="{{ today }}" aria-label="{{ _('Data') }}">
+    <button name="action" value="manual">{{ _('Aggiungi') }}</button>
+  </form>
+  <p class="muted small">{{ _('Per materiale preso dal magazzino indica oggetto e quantità: conta come quantità coperta. Il valore lo scrivi tu (costo medio di acquisto, in automatico con la fase successiva).') }}</p>
+</section>
+{% endif %}

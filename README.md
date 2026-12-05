@@ -527,6 +527,20 @@ characters, sync status, missing scopes, add/unlink, sync now).
   Metallurgy 5 and Advanced Industry 5, the engineering complex hull bonus
   and research rigs; job cost = ME research cost index + tax + SCC 4% on
   0.02 x EIV per level step (EVE University formulas).
+- *Costi reali* (project sub-tab): what the project really cost, next to the
+  estimate. "Avvia il monitoraggio" sets the start date (and keeps today's
+  estimate). From then on manufacturing and reaction jobs whose product the
+  project builds are linked automatically (when another running project
+  builds the same product they are offered instead; a job taken out is never
+  re-linked); market buys and finished item exchanges of items the project
+  buys are offered under "Da collegare", linkable in part (a unit belongs to
+  one project). Manual entries (acquisition or build, optionally item and
+  quantity, e.g. stock), optional transport cost in ISK/m³ (SDE volume x
+  rate). Tiles: spent (acquisition / build), estimate at start, forecast
+  (spent + estimate of what is left), variance; an item-by-item table
+  (needed, covered, estimated, actual, variance, remaining) and the ledger.
+  Job cost = wallet charge when known, else ESI's. The project closes by
+  itself when the jobs of its main items are delivered (can be reopened).
 - *Job*: personal industry jobs of every linked character (scope
   `esi-industry.read_character_jobs.v1`), completed ones included. ESI keeps
   finished jobs for about 90 days, so the sync stores them and the history

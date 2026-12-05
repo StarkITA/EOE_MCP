@@ -29,7 +29,7 @@ from eve_esi.auth import EVEAuth
 from eve_esi.config import AppConfig
 from eve_esi.facilities import rig_activity
 
-from dashboard import charts, i18n, pricing, queries
+from dashboard import charts, i18n, pricing, queries, real_costs
 from dashboard.i18n import N_, t
 from dashboard.categories import CATEGORIES, color_for, nice_ref_type
 from dashboard.db import Database
@@ -601,36 +601,107 @@ def create_app(
                 notes=f.get("notes", "")))
             return _redirect(f"/industria/progetti/{pid}")
 
+        tab = request.query_params.get("tab", "")
+
         def build() -> dict:
-            project = ind.get_project(db, pid)
-            if project is None:
-                return {}
-            facilities = _facilities()
-            sde, sde_error = _sde_or_error()
-            plan = None
-            price_error = None
-            if sde is not None:
-                for it in project["items"]:
-                    it["name"] = sde.type_name(it["type_id"])
-                owned = ind.owned_blueprints(db)
-                try:
-                    plan = ind.build_plan(db, sde, project, facilities, owned)
-                    if pricing.load(db).use_janice:
-                        ids = {r["type_id"] for r in plan["raw"]} | {
-                            j.product_type_id for j in plan["jobs"]}
-                        fetched, price_error = pricing.try_refresh(db, ids)
-                        if fetched:  # prices changed: costs and auto facilities may too
-                            plan = ind.build_plan(db, sde, project, facilities, owned)
-                except ValueError as e:
-                    sde_error = str(e)
-            return {"project": project, "facilities": list(facilities.values()), "plan": plan,
-                    "sde_error": sde_error, "sde": sde, "price_error": price_error}
+            data = _project_plan(pid)
+            if data and data["plan"] is not None:
+                real_costs.remember_plan(db, pid, data["plan"])
+                if tab == "costi":
+                    data["costs"] = real_costs.view(db, data["sde"], data["project"],
+                                                    data["plan"])
+            return data
         data = await anyio.to_thread.run_sync(build)
         if not data:
             return _redirect("/industria/progetti")
         return render(request, "industry_project.html", section="progetti", error=error,
                       tax_labels_it=ind.TAX_LABELS, fmt_dur=ind.format_duration,
-                      price_sides=ind.PRICE_SIDES, tab=request.query_params.get("tab", ""), **data)
+                      price_sides=ind.PRICE_SIDES, tab=tab,
+                      today=datetime.now(timezone.utc).date().isoformat(), **data)
+
+    def _project_plan(pid: int) -> dict:
+        """The project and its estimate (Janice prices refreshed when they are the source)."""
+        project = ind.get_project(db, pid)
+        if project is None:
+            return {}
+        facilities = _facilities()
+        sde, sde_error = _sde_or_error()
+        plan = None
+        price_error = None
+        if sde is not None:
+            for it in project["items"]:
+                it["name"] = sde.type_name(it["type_id"])
+            owned = ind.owned_blueprints(db)
+            try:
+                plan = ind.build_plan(db, sde, project, facilities, owned)
+                if pricing.load(db).use_janice:
+                    ids = {r["type_id"] for r in plan["raw"]} | {
+                        j.product_type_id for j in plan["jobs"]}
+                    fetched, price_error = pricing.try_refresh(db, ids)
+                    if fetched:  # prices changed: costs and auto facilities may too
+                        plan = ind.build_plan(db, sde, project, facilities, owned)
+            except ValueError as e:
+                sde_error = str(e)
+        return {"project": project, "facilities": list(facilities.values()), "plan": plan,
+                "sde_error": sde_error, "sde": sde, "price_error": price_error}
+
+    @page
+    async def project_costs(request: Request) -> Response:
+        """Costi reali: start/close, link jobs and purchases, manual entries, transport."""
+        pid = request.path_params["pid"]
+        f = await _form(request)
+        action = f.get("action", "")
+        back = f"/industria/progetti/{pid}?tab=costi#vista"
+
+        def apply() -> None:
+            if action == "start":
+                d = _date(f.get("date")) or datetime.now(timezone.utc).date()
+                data = _project_plan(pid)
+                estimate = data["plan"]["build_cost"] if data and data["plan"] else None
+                real_costs.start(db, pid, d.isoformat(), estimate)
+            elif action == "close":
+                real_costs.close(db, pid)
+            elif action == "reopen":
+                real_costs.reopen(db, pid)
+            elif action == "transport":
+                try:
+                    rate = ind.parse_isk(f.get("isk_m3") or "")
+                except ValueError:
+                    return
+                real_costs.set_transport(db, pid, rate)
+            elif action == "link_job" and _int(f.get("ref")):
+                real_costs.link_job(db, pid, int(f["ref"]))
+            elif action == "link_market" and _int(f.get("ref")) and _int(f.get("char")):
+                real_costs.link_market(db, pid, int(f["ref"]), int(f["char"]),
+                                       _int(f.get("quantity")))
+            elif action == "link_contract" and _int(f.get("ref")):
+                types = {int(x) for x in (f.get("types") or "").split(",") if x.isdigit()}
+                real_costs.link_contract(db, pid, int(f["ref"]), types)
+            elif action == "dismiss" and _int(f.get("ref")) and f.get("source") in real_costs.SOURCES:
+                real_costs.dismiss(db, pid, f["source"], int(f["ref"]))
+            elif action == "remove" and _int(f.get("entry")):
+                real_costs.remove_entry(db, pid, int(f["entry"]))
+            elif action == "manual":
+                try:
+                    amount = ind.parse_isk(f.get("amount") or "")
+                except ValueError:
+                    amount = None
+                if not amount:
+                    return
+                type_id = qty = None
+                if (f.get("item") or "").strip():
+                    sde, _ = _sde_or_error()
+                    name = f["item"].strip()
+                    type_id = int(name) if name.isdigit() else (
+                        sde.find_type_id(name) if sde else None)
+                    qty = _int((f.get("quantity") or "").replace(".", "")) or (1 if type_id else None)
+                kind = f.get("kind") if f.get("kind") in real_costs.KINDS else "acquisition"
+                d = _date(f.get("date"))
+                real_costs.add_entry(db, pid, kind, "manual", amount, type_id=type_id,
+                                     quantity=qty, note=f.get("note") or "",
+                                     date=f"{d.isoformat()}T12:00:00Z" if d else None)
+        await anyio.to_thread.run_sync(apply)
+        return _redirect(back)
 
     @page
     async def project_price_side(request: Request) -> Response:
@@ -1058,6 +1129,7 @@ def create_app(
               methods=["POST"]),
         Route("/industria/progetti/{pid:int}/elimina", project_delete, methods=["POST"]),
         Route("/industria/progetti/{pid:int}/nodi/{tid:int}", project_node, methods=["POST"]),
+        Route("/industria/progetti/{pid:int}/costi", project_costs, methods=["POST"]),
         Route("/industria/prodotti", products_suggest),
         Route("/industria/sistemi", systems_suggest),
         Route("/industria/strutture", facilities_page),

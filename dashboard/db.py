@@ -224,6 +224,33 @@ CREATE TABLE IF NOT EXISTS industry_jobs (
 CREATE INDEX IF NOT EXISTS industry_jobs_product ON industry_jobs(product_type_id);
 CREATE INDEX IF NOT EXISTS industry_jobs_start ON industry_jobs(start_date);
 
+-- Real costs of a project (Costi reali): what was actually spent, linked to
+-- jobs, market buys, contracts or typed by hand. kind: acquisition | build.
+CREATE TABLE IF NOT EXISTS project_costs (
+    id               INTEGER PRIMARY KEY AUTOINCREMENT,
+    project_id       INTEGER NOT NULL,
+    kind             TEXT NOT NULL,
+    source           TEXT NOT NULL,           -- job | market | contract | manual
+    ref_id           INTEGER,                 -- job_id, transaction_id or contract_id
+    ref_char         INTEGER,                 -- character of a market transaction
+    type_id          INTEGER,
+    quantity         INTEGER,                 -- units, or runs for a job
+    amount           REAL NOT NULL,           -- ISK spent
+    date             TEXT,
+    note             TEXT,
+    auto             INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS project_costs_project ON project_costs(project_id);
+CREATE INDEX IF NOT EXISTS project_costs_ref ON project_costs(source, ref_id);
+
+-- Jobs or purchases taken out of a project: never linked to it again by itself.
+CREATE TABLE IF NOT EXISTS project_cost_dismissed (
+    project_id       INTEGER NOT NULL,
+    source           TEXT NOT NULL,
+    ref_id           INTEGER NOT NULL,
+    PRIMARY KEY (project_id, source, ref_id)
+);
+
 CREATE TABLE IF NOT EXISTS snapshots (
     character_id     INTEGER NOT NULL,
     date             TEXT NOT NULL,           -- YYYY-MM-DD, last value of the day
@@ -296,6 +323,12 @@ MIGRATIONS = [
     ("project_nodes", "batch_runs", "INTEGER"),
     ("project_nodes", "source", "TEXT"),
     ("projects", "price_side", "TEXT"),
+    ("projects", "started_at", "TEXT"),          # Costi reali: tracking starts here
+    ("projects", "closed_at", "TEXT"),           # main products delivered
+    ("projects", "reopened", "INTEGER"),         # 1: reopened by hand, no auto close
+    ("projects", "estimate_at_start", "REAL"),   # build cost estimated when started
+    ("projects", "transport_isk_m3", "REAL"),    # optional hauling cost
+    ("projects", "built_types", "TEXT"),         # JSON product ids built (last plan)
 ]
 
 
