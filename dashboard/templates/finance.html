@@ -1,65 +1,65 @@
 {% extends "base.html" %}
 {% from "_filters.html" import month_select, char_select %}
-{% block title %}Finanze · EVE Dashboard{% endblock %}
+{% block title %}{{ _("Finanze") }} · EVE Dashboard{% endblock %}
 {% block content %}
 <div class="head">
-  <div><h1>Finanze</h1><div class="sub">Wallet journal · <b>{{ ym|month_label }}</b></div></div>
+  <div><h1>{{ _("Finanze") }}</h1><div class="sub">Wallet journal · <b>{{ ym|month_label }}</b></div></div>
   <form class="filters" method="get">
     {{ month_select(months, ym) }}
     {{ char_select(chars, char) }}
-    <select name="cat" aria-label="Categoria">
-      <option value="">Tutte le categorie</option>
-      {% for c in CATEGORIES + ['Neutro'] %}<option value="{{ c }}" {{ 'selected' if c == cat }}>{{ c }}</option>{% endfor %}
+    <select name="cat" aria-label="{{ _('Categoria') }}">
+      <option value="">{{ _("Tutte le categorie") }}</option>
+      {% for c in CATEGORIES + ['Neutro'] %}<option value="{{ c }}" {{ 'selected' if c == cat }}>{{ cat_label(c) }}</option>{% endfor %}
     </select>
   </form>
 </div>
 
 <section class="panel">
-  <h2>Entrate e uscite · 12 mesi</h2>
-  <div><span class="key"><span class="sw" style="background:#00a888"></span>Entrate</span><span class="key"><span class="sw" style="background:#e76624"></span>Uscite</span></div>
-  {{ charts.grouped_bars(monthly, [('income', 'Entrate', '#00a888'), ('expenses', 'Uscite', '#e76624')])|safe }}
-  <details style="margin-top:10px"><summary class="muted">Tabella</summary>
-    <table><tr><th>Mese</th><th class="num">Entrate</th><th class="num">Uscite</th><th class="num">Netto</th></tr>
+  <h2>{{ _("Entrate e uscite · 12 mesi") }}</h2>
+  <div><span class="key"><span class="sw" style="background:#00a888"></span>{{ _("Entrate") }}</span><span class="key"><span class="sw" style="background:#e76624"></span>{{ _("Uscite") }}</span></div>
+  {{ charts.grouped_bars(monthly, [('income', _('Entrate'), '#00a888'), ('expenses', _('Uscite'), '#e76624')])|safe }}
+  <details style="margin-top:10px"><summary class="muted">{{ _("Tabella") }}</summary>
+    <table><tr><th>{{ _("Mese") }}</th><th class="num">{{ _("Entrate") }}</th><th class="num">{{ _("Uscite") }}</th><th class="num">{{ _("Netto") }}</th></tr>
     {% for m in monthly|reverse %}<tr><td>{{ m.month|month_label }}</td><td class="num">{{ m.income|isk }}</td><td class="num">{{ m.expenses|isk }}</td><td class="num {{ 'pos' if m.income >= m.expenses else 'neg' }}">{{ (m.income - m.expenses)|isk }}</td></tr>{% endfor %}
     </table></details>
 </section>
 
 <section class="panel">
-  <h2>Per categoria · {{ ym|month_label }}</h2>
+  <h2>{{ _("Per categoria") }} · {{ ym|month_label }}</h2>
   <table>
-    <tr><th>Categoria</th><th class="num">Entrate</th><th class="num">Uscite</th><th class="num">Netto</th><th class="num">Voci</th></tr>
+    <tr><th>{{ _("Categoria") }}</th><th class="num">{{ _("Entrate") }}</th><th class="num">{{ _("Uscite") }}</th><th class="num">{{ _("Netto") }}</th><th class="num">{{ _("Voci") }}</th></tr>
     {% for r in cats %}
-    <tr><td><span class="sw" style="background:{{ color_for(r.category) }}"></span> <a href="?month={{ ym }}&cat={{ r.category }}{% if char %}&char={{ char }}{% endif %}">{{ r.category }}</a>{% if r.category == 'Contratti' %} · <a class="small" href="/contratti?month={{ ym }}{% if char %}&char={{ char }}{% endif %}">dettaglio per contratto</a>{% endif %}</td>
+    <tr><td><span class="sw" style="background:{{ color_for(r.category) }}"></span> <a href="?month={{ ym }}&cat={{ r.category }}{% if char %}&char={{ char }}{% endif %}">{{ cat_label(r.category) }}</a>{% if r.category == 'Contratti' %} · <a class="small" href="/contratti?month={{ ym }}{% if char %}&char={{ char }}{% endif %}">{{ _("dettaglio per contratto") }}</a>{% endif %}</td>
       <td class="num">{{ r.income|isk }}</td><td class="num">{{ r.expenses|isk }}</td>
       <td class="num {{ 'pos' if r.net >= 0 else 'neg' }}">{{ r.net|isk }}</td><td class="num muted">{{ r.n or '' }}</td></tr>
-    {% else %}<tr><td colspan="5" class="muted">Nessun movimento in questo mese.</td></tr>{% endfor %}
+    {% else %}<tr><td colspan="5" class="muted">{{ _("Nessun movimento in questo mese.") }}</td></tr>{% endfor %}
   </table>
-  <p class="muted small">Esclusi dai totali: escrow e depositi (categoria Neutro) e i trasferimenti tra i tuoi personaggi.</p>
+  <p class="muted small">{{ _("Esclusi dai totali: escrow e depositi (categoria Neutro) e i trasferimenti tra i tuoi personaggi.") }}</p>
 </section>
 
 <section class="panel">
-  <h2>Movimenti ({{ total_rows }})</h2>
+  <h2>{{ _("Movimenti ({n})", n=total_rows) }}</h2>
   <div class="table-scroll"><table>
-    <tr><th>Data (UTC)</th><th>Personaggio</th><th>Categoria</th><th>Tipo</th><th>Descrizione</th><th class="num">Importo</th><th class="num">Saldo</th></tr>
+    <tr><th>{{ _("Data (UTC)") }}</th><th>{{ _("Personaggio") }}</th><th>{{ _("Categoria") }}</th><th>{{ _("Tipo") }}</th><th>{{ _("Descrizione") }}</th><th class="num">{{ _("Importo") }}</th><th class="num">{{ _("Saldo") }}</th></tr>
     {% for r in rows %}
     <tr>
       <td class="muted">{{ r.date[:16]|replace('T', ' ') }}</td>
       <td>{{ r.character_name }}</td>
-      <td><span class="tag">{{ r.category }}</span>{% if r.internal %} <span class="tag" title="Tra tuoi personaggi: escluso dai totali">interno</span>{% endif %}</td>
+      <td><span class="tag">{{ cat_label(r.category) }}</span>{% if r.internal %} <span class="tag" title="{{ _('Tra tuoi personaggi: escluso dai totali') }}">{{ _("interno") }}</span>{% endif %}</td>
       <td>{{ r.ref_type|ref_type }}</td>
       <td class="muted">{{ r.description or '' }}{% if r.reason %} · {{ r.reason }}{% endif %}</td>
       <td class="num {{ 'pos' if r.amount > 0 else 'neg' }}">{{ '{:,.2f}'.format(r.amount) }}</td>
       <td class="num muted">{{ '{:,.0f}'.format(r.balance) if r.balance is not none else '' }}</td>
     </tr>
-    {% else %}<tr><td colspan="7" class="muted">Nessun movimento.</td></tr>{% endfor %}
+    {% else %}<tr><td colspan="7" class="muted">{{ _("Nessun movimento.") }}</td></tr>{% endfor %}
   </table></div>
   {% set pages = ((total_rows + per_page - 1) // per_page) or 1 %}
   {% if pages > 1 %}
   <div class="pager">
     {% set base = '?month=' ~ ym ~ ('&char=' ~ char if char else '') ~ ('&cat=' ~ cat if cat else '') %}
-    {% if page_no > 1 %}<a class="btn" href="{{ base }}&page={{ page_no - 1 }}">‹ Prec.</a>{% endif %}
-    <span class="muted">Pagina {{ page_no }} di {{ pages }}</span>
-    {% if page_no < pages %}<a class="btn" href="{{ base }}&page={{ page_no + 1 }}">Succ. ›</a>{% endif %}
+    {% if page_no > 1 %}<a class="btn" href="{{ base }}&page={{ page_no - 1 }}">‹ {{ _("Prec.") }}</a>{% endif %}
+    <span class="muted">{{ _("Pagina {n} di {m}", n=page_no, m=pages) }}</span>
+    {% if page_no < pages %}<a class="btn" href="{{ base }}&page={{ page_no + 1 }}">{{ _("Succ.") }} ›</a>{% endif %}
   </div>
   {% endif %}
 </section>

@@ -17,19 +17,25 @@ from typing import Optional
 
 from dashboard.categories import CATEGORIES
 from dashboard.db import Database
+from dashboard.i18n import N_, t
 
 OWN = "(SELECT character_id FROM characters)"
 COUNTED = (f"j.category != 'Neutro' AND NOT (COALESCE(j.first_party_id, 0) IN {OWN} "
            f"AND COALESCE(j.second_party_id, 0) IN {OWN}) AND j.character_id IN {OWN}")
 MINING_VALUE = "m.quantity * COALESCE(p.price, 0)"
 
-MONTHS_IT = ["gennaio", "febbraio", "marzo", "aprile", "maggio", "giugno", "luglio",
-             "agosto", "settembre", "ottobre", "novembre", "dicembre"]
+MONTHS_IT = [N_("gennaio"), N_("febbraio"), N_("marzo"), N_("aprile"), N_("maggio"),
+             N_("giugno"), N_("luglio"), N_("agosto"), N_("settembre"), N_("ottobre"),
+             N_("novembre"), N_("dicembre")]
+
+
+def month_name(m: int) -> str:
+    return t(MONTHS_IT[m - 1])
 
 
 def month_label(ym: str) -> str:
     y, m = ym.split("-")
-    return f"{MONTHS_IT[int(m) - 1]} {y}"
+    return f"{month_name(int(m))} {y}"
 
 
 def current_month() -> str:
@@ -232,14 +238,16 @@ def overview(db: Database, ym: str, category: Optional[str] = None,
         key = d.isoformat()
         parts = by_day[key]
         total_day = sum(parts.values())
-        tip = f"{d.day} {MONTHS_IT[d.month - 1]}: {isk(total_day)} ISK"
+        tip = f"{d.day} {month_name(d.month)}: {isk(total_day)} ISK"
         for c in CATEGORIES:
             if parts.get(c):
-                tip += f"\n{c}: {isk(parts[c])}"
+                tip += f"\n{t(c)}: {isk(parts[c])}"
         if net:
             spent = out_by_day.get(key, 0.0)
-            tip = (f"{d.day} {MONTHS_IT[d.month - 1]}: netto {isk(total_day - spent)} ISK"
-                   f"\nEntrate: {isk(total_day)}\nUscite: {isk(spent)}")
+            tip = "\n".join([
+                t("{day} {month}: netto {net} ISK", day=d.day, month=month_name(d.month),
+                  net=isk(total_day - spent)),
+                t("Entrate: {isk}", isk=isk(total_day)), t("Uscite: {isk}", isk=isk(spent))])
             total_day -= spent
         days.append({"date": key, "label": str(d.day), "total": total_day,
                      "parts": dict(parts), "tip": tip})
@@ -484,12 +492,12 @@ def sync_status(db: Database) -> dict[int, dict[str, dict]]:
 
 # ── contracts ───────────────────────────────────────────────────
 
-CONTRACT_TYPES_IT = {"item_exchange": "Scambio oggetti", "auction": "Asta",
-                     "courier": "Corriere", "loan": "Prestito", "unknown": "Sconosciuto"}
-CONTRACT_STATUS_IT = {"outstanding": "Aperto", "in_progress": "In corso",
-                      "finished_issuer": "Completato", "finished_contractor": "Completato",
-                      "finished": "Completato", "cancelled": "Annullato", "rejected": "Rifiutato",
-                      "failed": "Fallito", "deleted": "Eliminato", "reversed": "Stornato"}
+CONTRACT_TYPES_IT = {"item_exchange": N_("Scambio oggetti"), "auction": N_("Asta"),
+                     "courier": N_("Corriere"), "loan": N_("Prestito"), "unknown": N_("Sconosciuto")}
+CONTRACT_STATUS_IT = {"outstanding": N_("Aperto"), "in_progress": N_("In corso"),
+                      "finished_issuer": N_("Completato"), "finished_contractor": N_("Completato"),
+                      "finished": N_("Completato"), "cancelled": N_("Annullato"), "rejected": N_("Rifiutato"),
+                      "failed": N_("Fallito"), "deleted": N_("Eliminato"), "reversed": N_("Stornato")}
 
 
 def contract_view(db: Database, ym: str, character_id: Optional[int] = None) -> dict:

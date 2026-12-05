@@ -1,35 +1,35 @@
 {% extends "base.html" %}
-{% block title %}Strutture · Industria{% endblock %}
+{% block title %}{{ _("Strutture") }} · {{ _("Industria") }}{% endblock %}
 {% block content %}
-<div class="head"><div><h1>Industria</h1><div class="sub">Strutture salvate in <b>facilities.json</b>, condivise con il MCP</div></div>
+<div class="head"><div><h1>{{ _("Industria") }}</h1><div class="sub">{{ _("Strutture salvate in") }} <b>facilities.json</b>, {{ _("condivise con il MCP") }}</div></div>
   <form class="filters" method="get" action="/industria/strutture/cerca">
-    <input type="text" name="system" placeholder="Sistema solare, es. 5LJ-MD" required list="system-options" autocomplete="off" data-suggest="/industria/sistemi">
+    <input type="text" name="system" placeholder="{{ _('Sistema solare, es. 5LJ-MD') }}" required list="system-options" autocomplete="off" data-suggest="/industria/sistemi">
     <datalist id="system-options"></datalist>
-    <button type="submit">Cerca strutture</button>
+    <button type="submit">{{ _("Cerca strutture") }}</button>
   </form>
 </div>
 {% include "_industry_tabs.html" %}
-{% if saved %}<div class="notice">Struttura “{{ saved }}” salvata.</div>{% endif %}
+{% if saved %}<div class="notice">{{ _("Struttura “{name}” salvata.", name=saved) }}</div>{% endif %}
 
 <div class="chars">
 {% for v in facilities %}{% set f = v.profile %}
   <div class="char">
     <div class="char-name">{{ f.name }}</div>
-    <div class="meta">{{ f.structure_type|capitalize }} · {{ f.solar_system_name or f.solar_system_id }} ({{ '%.1f'|format(f.security_status) }}, {{ v.security_class }}){% if f.notes %} · {{ f.notes }}{% endif %}{% if f.supercapital_yard %} · <span class="status-pill ok">Cantiere supercapital</span>{% endif %}</div>
+    <div class="meta">{{ f.structure_type|capitalize }} · {{ f.solar_system_name or f.solar_system_id }} ({{ '%.1f'|format(f.security_status) }}, {{ v.security_class }}){% if f.notes %} · {{ f.notes }}{% endif %}{% if f.supercapital_yard %} · <span class="status-pill ok">{{ _("Cantiere supercapital") }}</span>{% endif %}</div>
     <table style="margin-top:10px">
-      {% for k, label, rate, explicit in v.taxes %}<tr><td class="muted">Tassa {{ label }}</td><td class="num">{{ rate }}%{% if not explicit %} <span class="muted small">(predefinita)</span>{% endif %}</td></tr>{% endfor %}
+      {% for k, label, rate, explicit in v.taxes %}<tr><td class="muted">{{ _("Tassa") }} {{ label }}</td><td class="num">{{ rate }}%{% if not explicit %} <span class="muted small">({{ _("predefinita") }})</span>{% endif %}</td></tr>{% endfor %}
     </table>
     <ul class="status">
-      {% for r in v.rigs %}<li><span>{{ r.name|replace('Standup ', '') }}</span><span class="muted">{% if r.me_bonus_pct %}ME {{ '%.2f'|format(r.me_bonus_pct) }}% {% endif %}{% if r.te_bonus_pct %}TE {{ '%.1f'|format(r.te_bonus_pct) }}%{% endif %}{% if r.cost_bonus_pct %} costo {{ '%.1f'|format(r.cost_bonus_pct) }}%{% endif %}</span></li>
-      {% else %}<li><span class="muted">Nessun rig</span></li>{% endfor %}
+      {% for r in v.rigs %}<li><span>{{ r.name|replace('Standup ', '') }}</span><span class="muted">{% if r.me_bonus_pct %}ME {{ '%.2f'|format(r.me_bonus_pct) }}% {% endif %}{% if r.te_bonus_pct %}TE {{ '%.1f'|format(r.te_bonus_pct) }}%{% endif %}{% if r.cost_bonus_pct %} {{ _("costo") }} {{ '%.1f'|format(r.cost_bonus_pct) }}%{% endif %}</span></li>
+      {% else %}<li><span class="muted">{{ _("Nessun rig") }}</span></li>{% endfor %}
     </ul>
     <div class="actions">
-      <a class="btn" href="/industria/strutture/modifica?name={{ f.name|urlencode }}">Modifica</a>
-      <form method="post" action="/industria/strutture/elimina" onsubmit="return confirm('Eliminare questa struttura? Sparisce anche dal MCP.')"><input type="hidden" name="name" value="{{ f.name }}"><button class="danger" type="submit">Elimina</button></form>
+      <a class="btn" href="/industria/strutture/modifica?name={{ f.name|urlencode }}">{{ _("Modifica") }}</a>
+      <form method="post" action="/industria/strutture/elimina" data-confirm="{{ _('Eliminare questa struttura? Sparisce anche dal MCP.') }}"><input type="hidden" name="name" value="{{ f.name }}"><button class="danger" type="submit">{{ _("Elimina") }}</button></form>
     </div>
   </div>
 {% else %}
-  <p class="muted">Nessuna struttura salvata. Cerca un sistema qui sopra per aggiungerne una.</p>
+  <p class="muted">{{ _("Nessuna struttura salvata. Cerca un sistema qui sopra per aggiungerne una.") }}</p>
 {% endfor %}
 </div>
 {% endblock %}

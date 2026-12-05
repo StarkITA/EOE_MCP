@@ -1,7 +1,7 @@
 {% extends "base.html" %}
-{% block title %}Struttura · Industria{% endblock %}
+{% block title %}{{ _("Struttura") }} · {{ _("Industria") }}{% endblock %}
 {% block content %}
-<div class="head"><div><h1>{{ 'Modifica struttura' if form.original_name else 'Nuova struttura' }}</h1><div class="sub"><a href="/industria/strutture">‹ Strutture</a></div></div></div>
+<div class="head"><div><h1>{{ _('Modifica struttura') if form.original_name else _('Nuova struttura') }}</h1><div class="sub"><a href="/industria/strutture">‹ {{ _("Strutture") }}</a></div></div></div>
 {% include "_industry_tabs.html" %}
 {% if error %}<div class="notice err">{{ error }}</div>{% endif %}
 <form method="post" action="/industria/strutture/salva" class="panel stack" id="facility-form">
@@ -9,35 +9,36 @@
   <input type="hidden" name="solar_system_id" value="{{ form.solar_system_id }}">
   <input type="hidden" name="structure_id" value="{{ form.structure_id }}">
   <div class="grid g3">
-    <label>Nome <input type="text" name="name" value="{{ form.name }}" required></label>
-    <label>Tipo
+    <label>{{ _("Nome") }} <input type="text" name="name" value="{{ form.name }}" required></label>
+    <label>{{ _("Tipo") }}
       <select name="structure_type" id="stype">
         {% for t in structure_types %}<option value="{{ t }}" {{ 'selected' if t == form.structure_type }}>{{ t|replace('_', ' ')|capitalize }}</option>{% endfor %}
       </select></label>
-    <label>Sistema <input type="text" value="{{ form.solar_system_name or form.solar_system_id }}" disabled></label>
+    <label>{{ _("Sistema") }} <input type="text" value="{{ form.solar_system_name or form.solar_system_id }}" disabled></label>
   </div>
-  <h2 style="margin-top:12px">Tasse (%)</h2>
+  <h2 style="margin-top:12px">{{ _("Tasse (%)") }}</h2>
   <div class="grid g4">
     {% for k, label in tax_labels.items() %}
-    <label class="tax-field" data-kind="{{ k }}">{{ label }}
-      <input type="text" name="tax_{{ k }}" value="{{ form.taxes.get(k, '') }}" placeholder="{{ 'es. 1.0' if k == 'manufacturing' else 'uguale a manufacture' }}"></label>
+    <label class="tax-field" data-kind="{{ k }}">{{ _(label) }}
+      <input type="text" name="tax_{{ k }}" value="{{ form.taxes.get(k, '') }}" placeholder="{{ _('es. 1.0') if k == 'manufacturing' else _('uguale a manufacture') }}"></label>
     {% endfor %}
   </div>
-  <p class="muted small">Le tasse non indicate usano quella di manufacture. Mostro solo quelle applicabili al tipo di struttura.</p>
-  <h2 style="margin-top:12px">Rig</h2>
+  <p class="muted small">{{ _("Le tasse non indicate usano quella di manufacture. Mostro solo quelle applicabili al tipo di struttura.") }}</p>
+  <h2 style="margin-top:12px">{{ _("Rig") }}</h2>
   <div class="grid g3">
-    {% for r in form.rigs %}<input type="text" name="rig_{{ loop.index0 }}" value="{{ r }}" list="rigs-{{ rig_size.get(form.structure_type, 'none') }}" class="rig-input" placeholder="Rig {{ loop.index }} (scrivi per cercare)">{% endfor %}
+    {% for r in form.rigs %}<input type="text" name="rig_{{ loop.index0 }}" value="{{ r }}" list="rigs-{{ rig_size.get(form.structure_type, 'none') }}" class="rig-input" placeholder="{{ _('Rig {n} (scrivi per cercare)', n=loop.index) }}">{% endfor %}
   </div>
   {% for size, names in rig_options.items() %}<datalist id="rigs-{{ size }}">{% for n in names %}<option value="{{ n }}">{% endfor %}</datalist>{% endfor %}
   <p class="muted small" id="rig-hint"></p>
-  <label class="check" id="supercap-yard"><input type="checkbox" name="supercapital_yard" value="1" {{ 'checked' if form.supercapital_yard }}> Cantiere supercapital: questa struttura è nel sistema con l'upgrade per costruire titan e supercarrier</label>
-  <label>Note <input type="text" name="notes" value="{{ form.notes }}"></label>
-  <div class="actions"><button type="submit">Salva struttura</button></div>
+  <label class="check" id="supercap-yard"><input type="checkbox" name="supercapital_yard" value="1" {{ 'checked' if form.supercapital_yard }}> {{ _("Cantiere supercapital: questa struttura è nel sistema con l'upgrade per costruire titan e supercarrier") }}</label>
+  <label>{{ _("Note") }} <input type="text" name="notes" value="{{ form.notes }}"></label>
+  <div class="actions"><button type="submit">{{ _("Salva struttura") }}</button></div>
 </form>
 <script>
 (function () {
   const taxBy = {{ tax_by_structure|tojson }};
   const rigSize = {{ rig_size|tojson }};
+  const L = {{ {"rigs": _("Rig {size} per questa struttura (3 slot)."), "none": _("Questo tipo di struttura non monta rig.")}|tojson }};
   const sel = document.getElementById("stype");
   function update() {
     const kinds = taxBy[sel.value] || [];
@@ -50,8 +51,8 @@
       el.disabled = !size;
     });
     document.getElementById("rig-hint").textContent = size
-      ? "Rig " + size + " per questa struttura (3 slot)."
-      : "Questo tipo di struttura non monta rig.";
+      ? L.rigs.replace("{size}", size)
+      : L.none;
   }
   sel.addEventListener("change", update);
   update();

@@ -10,6 +10,7 @@ from starlette.testclient import TestClient
 from eve_esi import industry_calc
 from eve_esi.facilities import FacilityProfile, FacilityStore, RigProfile
 
+from dashboard import i18n
 from dashboard import industry as ind
 from dashboard.app import create_app
 from dashboard.settings import DashboardSettings
@@ -694,3 +695,20 @@ def test_skills_check_flags_items_nobody_can_build(iweb, ienv, sde):
     _skills(db, ALT, {3380: 4, 22242: 1})
     plan = ind.build_plan(db, sde, ind.get_project(db, pid), {}, {})
     assert plan["skill_missing"] == 0
+
+
+def test_language_setting_switches_pages(iweb, ienv):
+    client, _ = iweb
+    r = client.get("/impostazioni")
+    assert 'lang="it"' in r.text and "Impostazioni" in r.text and "Lingua" in r.text
+    r = client.post("/impostazioni", data={"language": "en", "price_source": "esi"})
+    assert r.status_code == 200
+    assert i18n.load(ienv["db"]) == "en"
+    r = client.get("/impostazioni")
+    assert 'lang="en"' in r.text and "Settings" in r.text and "Interface language" in r.text
+    r = client.post("/industria/progetti", data={"name": "Test"}, follow_redirects=False)
+    r = client.post(r.headers["location"] + "/oggetti", data={"item": "Rifter", "quantity": "2"})
+    assert "What to build" in r.text and "Missing BPO" in r.text
+    assert "Cosa costruire" not in r.text
+    r = client.post("/impostazioni", data={"language": "it", "price_source": "esi"})
+    assert "Panoramica" in client.get("/").text

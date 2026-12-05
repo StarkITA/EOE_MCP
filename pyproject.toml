@@ -35,7 +35,7 @@ py-modules = ["cli", "mcp_server"]
 include = ["eve_esi*", "dashboard*"]
 
 [tool.setuptools.package-data]
-dashboard = ["templates/*.html", "static/*"]
+dashboard = ["templates/*.html", "static/*", "locales/*.json"]
 
 [build-system]
 requires = ["setuptools>=68.0"]

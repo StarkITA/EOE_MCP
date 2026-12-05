@@ -19,6 +19,7 @@ from urllib.parse import urlencode, urlparse
 import anyio
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 from starlette.applications import Starlette
+from starlette.middleware import Middleware
 from starlette.requests import Request
 from starlette.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 from starlette.routing import Mount, Route
@@ -28,13 +29,26 @@ from eve_esi.auth import EVEAuth
 from eve_esi.config import AppConfig
 from eve_esi.facilities import rig_activity
 
-from dashboard import charts, pricing, queries
+from dashboard import charts, i18n, pricing, queries
+from dashboard.i18n import N_, t
 from dashboard.categories import CATEGORIES, color_for, nice_ref_type
 from dashboard.db import Database
 from dashboard.settings import DashboardSettings
 from dashboard.sync import DATASETS, Syncer
 
 log = logging.getLogger("dashboard")
+
+
+class LanguageMiddleware:
+    """Set the interface language chosen in Impostazioni for each request."""
+
+    def __init__(self, app, db: Database):
+        self.app, self.db = app, db
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] == "http" and not scope["path"].startswith("/static"):
+            i18n.set_language(i18n.load(self.db))
+        await self.app(scope, receive, send)
 HERE = Path(__file__).parent
 COOKIE = "eve_dash_session"
 IMAGE_SERVER = "https://images.evetech.net"
@@ -50,7 +64,7 @@ def static_version() -> str:
             h.update(f.name.encode())
             h.update(f.read_bytes())
     return h.hexdigest()[:10]
-TABS = ["Tutto"] + [c for c in CATEGORIES if c != "Trasferimenti"]
+TABS = [N_("Tutto")] + [c for c in CATEGORIES if c != "Trasferimenti"]
 
 
 # ── session cookie ──────────────────────────────────────────────
@@ -146,12 +160,18 @@ def create_app(
     env.filters["month_label"] = queries.month_label
     env.filters["ref_type"] = nice_ref_type
     env.globals.update(IMAGE_SERVER=IMAGE_SERVER, color_for=color_for, charts=charts,
-                       CATEGORIES=CATEGORIES, set=set, STATIC_V=static_version())
+                       CATEGORIES=CATEGORIES, set=set, STATIC_V=static_version(),
+                       _=t, cat_label=t)
+
+    def error_page(title: str, message: str, status: int) -> HTMLResponse:
+        return HTMLResponse(env.get_template("error.html").render(
+            title=title, message=message, LANG=i18n.language()), status_code=status)
 
     def render(request: Request, name: str, http_status: int = 200, **ctx) -> HTMLResponse:
         ctx.setdefault("user", getattr(request.state, "user", None))
         ctx.setdefault("path", request.url.path)
         ctx.setdefault("price_settings", pricing.load(db))
+        ctx.setdefault("LANG", i18n.language())
         return HTMLResponse(env.get_template(name).render(request=request, **ctx),
                             status_code=http_status)
 
@@ -192,8 +212,7 @@ def create_app(
         try:
             config = dashboard_config()
         except ValueError as e:
-            return HTMLResponse(env.get_template("error.html").render(
-                title="EVE SSO non configurato", message=str(e)), status_code=500)
+            return error_page(t("EVE SSO non configurato"), str(e), 500)
         auth = EVEAuth(config)
         state = f"dash-{secrets.token_urlsafe(32)}"  # "dash-" lets the MCP forward it
         url, verifier = auth.authorization_url(state)
@@ -221,11 +240,11 @@ def create_app(
                 form = await request.form()
                 key = str(form.get("key", ""))
                 if not settings.setup_key:
-                    error = ("Nessun personaggio collegato e nessuna chiave di setup: imposta "
-                             "EVE_DASHBOARD_SETUP_KEY (o EVE_MCP_LOGIN_KEY) e riavvia.")
+                    error = t("Nessun personaggio collegato e nessuna chiave di setup: imposta "
+                              "EVE_DASHBOARD_SETUP_KEY (o EVE_MCP_LOGIN_KEY) e riavvia.")
                 elif not hmac.compare_digest(key.encode(), settings.setup_key.encode()):
                     await anyio.sleep(1)
-                    error = "Chiave di setup errata."
+                    error = t("Chiave di setup errata.")
                 else:
                     return sso_redirect("setup")
             else:
@@ -238,21 +257,20 @@ def create_app(
         params = request.query_params
 
         def fail(msg: str, status: int = 400) -> HTMLResponse:
-            return HTMLResponse(env.get_template("error.html").render(
-                title="Login non riuscito", message=msg), status_code=status)
+            return error_page(t("Login non riuscito"), msg, status)
 
         if "error" in params:
             return fail(params.get("error_description", params["error"]))
         found = pending.pop(params.get("state"))
         if not found or "code" not in params:
-            return fail("Link di login sconosciuto o scaduto. Riprova dalla pagina di login.")
+            return fail(t("Link di login sconosciuto o scaduto. Riprova dalla pagina di login."))
         verifier, mode = found
         auth = EVEAuth(dashboard_config())
         try:
             token = await anyio.to_thread.run_sync(
                 lambda: auth.complete_login(params["code"], verifier, save=False))
         except Exception as e:  # noqa: BLE001 - shown to the user
-            return fail(f"Scambio del codice SSO fallito: {e}")
+            return fail(t("Scambio del codice SSO fallito: {error}", error=e))
 
         auth.token_store.reload()
         known = token.character_id in auth.token_store.get_all()
@@ -260,16 +278,16 @@ def create_app(
 
         if mode == "add":
             if session_user is None:
-                return fail("Sessione scaduta: accedi di nuovo prima di aggiungere personaggi.")
+                return fail(t("Sessione scaduta: accedi di nuovo prima di aggiungere personaggi."))
             allowed = True
         elif mode == "setup":
             allowed = not auth.token_store.get_all()  # still the very first character
         else:
             allowed = known or session_user is not None
         if not allowed:
-            return fail(f"{token.character_name} non è collegato a questo account. Accedi con un "
-                        "personaggio già collegato e aggiungilo da Personaggi, oppure collegalo "
-                        "dal /login del server MCP.", status=403)
+            return fail(t("{name} non è collegato a questo account. Accedi con un "
+                          "personaggio già collegato e aggiungilo da Personaggi, oppure collegalo "
+                          "dal /login del server MCP.", name=token.character_name), status=403)
 
         auth.token_store.save_token(token)
         syncer.trigger(token.character_id)
@@ -390,10 +408,8 @@ def create_app(
         if cid is None:
             return RedirectResponse("/personaggi", status_code=303)
         if cid == request.state.user["character_id"]:
-            return HTMLResponse(env.get_template("error.html").render(
-                title="Operazione non consentita",
-                message="Non puoi scollegare il personaggio con cui hai fatto l'accesso."),
-                status_code=400)
+            return error_page(t("Operazione non consentita"),
+                              t("Non puoi scollegare il personaggio con cui hai fatto l'accesso."), 400)
         await anyio.to_thread.run_sync(lambda: EVEAuth(load_config()).logout(cid))
         await anyio.to_thread.run_sync(syncer.run_once)
         return RedirectResponse("/personaggi", status_code=303)
@@ -415,6 +431,7 @@ def create_app(
             f = await _form(request)
 
             def save() -> None:
+                i18n.save(db, f.get("language", i18n.DEFAULT))
                 ps = pricing.save(db, f.get("price_source", "esi"),
                                   _int(f.get("janice_market")) or 2,
                                   f.get("janice_kind", ""), key=f.get("janice_key") or None,
@@ -429,6 +446,7 @@ def create_app(
             ps = pricing.load(db)
             return {"ps": ps, "janice": pricing.status(db),
                     "markets": pricing.JANICE_MARKETS, "kinds": pricing.PRICE_KINDS,
+                    "languages": i18n.LANGUAGES,
                     "key_hint": ("…" + ps.janice_key[-4:]) if len(ps.janice_key) > 8 else ""}
         data = await anyio.to_thread.run_sync(build)
         return render(request, "settings.html", saved=request.query_params.get("saved"),
@@ -560,10 +578,11 @@ def create_app(
             tid = int(name) if name.isdigit() else sde.find_type_id(name)
             if tid is None:
                 similar = ", ".join(t["name"] for t in sde.search_types(name, limit=8))
-                return f"'{name}' non trovato." + (f" Simili: {similar}" if similar else "")
+                return t("'{name}' non trovato.", name=name) + (
+                    " " + t("Simili: {names}", names=similar) if similar else "")
             bp = sde.get_blueprint(tid)
             if bp is None or bp["activity"] is None:
-                return f"{sde.type_name(tid)} non si costruisce con un blueprint."
+                return t("{name} non si costruisce con un blueprint.", name=sde.type_name(tid))
             ind.add_item(db, pid, bp["product_type_id"], qty)
             return None
         err = await anyio.to_thread.run_sync(add)
@@ -731,14 +750,14 @@ def create_app(
             from eve_esi.facilities import FacilityProfile, RigProfile
             name = f.get("name", "")
             if not name:
-                return "Serve un nome per la struttura."
+                return t("Serve un nome per la struttura.")
             stype = f.get("structure_type", "npc_station")
             if stype not in ind.STRUCTURE_TYPES:
-                return f"Tipo di struttura sconosciuto: {stype}"
+                return t("Tipo di struttura sconosciuto: {type}", type=stype)
             try:
                 system_id = int(f.get("solar_system_id") or 0)
             except ValueError:
-                return "Sistema solare non valido."
+                return t("Sistema solare non valido.")
             store = ind.facility_store()
             old = store.get(f.get("original_name") or name)
             if old and old.solar_system_id == system_id:
@@ -748,7 +767,7 @@ def create_app(
                 try:
                     sysinfo = ind.system_info(load_config(), system_id)
                 except Exception as e:  # noqa: BLE001
-                    return f"Non riesco a leggere il sistema {system_id} da ESI: {e}"
+                    return t("Non riesco a leggere il sistema {system} da ESI: {error}", system=system_id, error=e)
             taxes: dict[str, float] = {}
             for k in ind.TAX_KINDS:
                 raw = f.get(f"tax_{k}", "").replace(",", ".")
@@ -756,7 +775,7 @@ def create_app(
                     try:
                         taxes[k] = float(raw)
                     except ValueError:
-                        return f"Tassa non valida: {raw}"
+                        return t("Tassa non valida: {value}", value=raw)
             sde, sde_error = _sde_or_error()
             rigs = []
             for i in range(ind.RIG_SLOTS + 3):
@@ -765,7 +784,7 @@ def create_app(
                     continue
                 tid = sde.find_type_id(rname) if sde else None
                 if sde and tid is None:
-                    return f"Rig '{rname}' non trovato nell'SDE."
+                    return t("Rig '{name}' non trovato nell'SDE.", name=rname)
                 full = sde.type_name(tid) if sde and tid else rname
                 rigs.append(RigProfile(name=full, type_id=tid, activity=rig_activity(full)))
             structure_id = _int(f.get("structure_id"))
@@ -942,7 +961,8 @@ def create_app(
         Route("/industria/blueprint/{type_id:int}", blueprint_detail),
         Mount("/static", StaticFiles(directory=HERE / "static"), name="static"),
     ]
-    app = Starlette(routes=routes, lifespan=lifespan)
+    app = Starlette(routes=routes, lifespan=lifespan,
+                    middleware=[Middleware(LanguageMiddleware, db=db)])
     app.state.db = db
     app.state.syncer = syncer
     return app

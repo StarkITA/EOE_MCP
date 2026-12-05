@@ -22,6 +22,7 @@ from typing import Iterable, Optional
 import requests
 
 from dashboard.db import JANICE_COLUMNS, Database
+from dashboard.i18n import N_, t
 
 log = logging.getLogger(__name__)
 
@@ -40,12 +41,12 @@ JANICE_MARKETS = {
     6: "NPC",
 }
 PRICE_KINDS = {
-    "split_immediate": "Split (immediato)",
-    "sell_immediate": "Sell (immediato)",
-    "buy_immediate": "Buy (immediato)",
-    "split_top5": "Split (media top 5 ordini)",
-    "sell_top5": "Sell (media top 5 ordini)",
-    "buy_top5": "Buy (media top 5 ordini)",
+    "split_immediate": N_("Split (immediato)"),
+    "sell_immediate": N_("Sell (immediato)"),
+    "buy_immediate": N_("Buy (immediato)"),
+    "split_top5": N_("Split (media top 5 ordini)"),
+    "sell_top5": N_("Sell (media top 5 ordini)"),
+    "buy_top5": N_("Buy (media top 5 ordini)"),
 }
 CHUNK = 500                      # type ids per pricer call
 MAX_AGE = timedelta(hours=1)     # refetch Janice prices older than this
@@ -71,8 +72,8 @@ class PriceSettings:
     def label(self) -> str:
         if self.source == "janice":
             return (f"Janice {JANICE_MARKETS.get(self.janice_market, self.janice_market)}, "
-                    f"{PRICE_KINDS.get(self.janice_kind, self.janice_kind).lower()}")
-        return "prezzo medio CCP (ESI)"
+                    f"{t(PRICE_KINDS.get(self.janice_kind, self.janice_kind)).lower()}")
+        return t("prezzo medio CCP (ESI)")
 
 
 def _get(db: Database, key: str, default: str = "") -> str:
@@ -145,17 +146,17 @@ def fetch_janice(api_key: str, market: int, type_ids: Iterable[int],
                                    "Accept": "application/json"},
                           timeout=timeout)
         except requests.RequestException as e:
-            raise JaniceError(f"Janice non raggiungibile: {e}") from e
+            raise JaniceError(t("Janice non raggiungibile: {error}", error=e)) from e
         if r.status_code in (401, 403):
-            raise JaniceError("Janice ha rifiutato la chiave API (controlla Impostazioni)")
+            raise JaniceError(t("Janice ha rifiutato la chiave API (controlla Impostazioni)"))
         if r.status_code == 429:
-            raise JaniceError("Janice: troppe richieste, riprovo più tardi")
+            raise JaniceError(t("Janice: troppe richieste, riprovo più tardi"))
         if r.status_code >= 400:
-            raise JaniceError(f"Janice ha risposto {r.status_code}: {r.text[:200]}")
+            raise JaniceError(t("Janice ha risposto {status}: {text}", status=r.status_code, text=r.text[:200]))
         try:
             data = r.json()
         except ValueError as e:
-            raise JaniceError("Janice ha risposto con dati non validi") from e
+            raise JaniceError(t("Janice ha risposto con dati non validi")) from e
         for item in data if isinstance(data, list) else []:
             tid = (item.get("itemType") or {}).get("eid")
             if tid is None:
@@ -231,7 +232,7 @@ def try_refresh(db: Database, type_ids: Iterable[int],
         return refresh(db, type_ids, timeout=timeout), None
     except JaniceError as e:
         log.warning("janice: %s", e)
-        return 0, f"{e}. Uso i prezzi ESI dove mancano quelli di Janice."
+        return 0, t("{error}. Uso i prezzi ESI dove mancano quelli di Janice.", error=e)
 
 
 def blueprint_type_ids(sde, blueprint_type_ids: Iterable[int]) -> set[int]:
