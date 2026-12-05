@@ -303,6 +303,7 @@
   "Media ISK / giorno": "Average ISK / day",
   "Media ISK / ora": "Average ISK / hour",
   "media top 5": "top 5 average",
+  "Menu": "Menu",
   "Mercato": "Market",
   "Mercato dalle transazioni del wallet (quantità × prezzo, chi ha comprato o venduto), il resto dal journal (contratti, donazioni, altri pagamenti). Esclusi NPC (taglie, tasse, broker), escrow e depositi, e i giroconti: movimenti tra i tuoi personaggi (anche quelli importati da RIFT e non ancora collegati) e con le loro corporazioni. La corporazione delle persone viene da ESI e si aggiorna ogni settimana; quelle appena comparse si vedono dal prossimo sync.": "Market from wallet transactions (quantity × price, whoever bought or sold), the rest from the journal (contracts, donations, other payments). Left out: NPCs (bounties, taxes, broker), escrow and deposits, and transfers between your own characters (including those imported from RIFT and not linked yet) and with their corporations. People's corporations come from ESI and refresh weekly; new ones show up from the next sync.",
   "Mercato Janice": "Janice market",
