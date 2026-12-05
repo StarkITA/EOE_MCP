@@ -20,6 +20,7 @@ from urllib.parse import urlencode, urlparse, parse_qs
 import requests
 from pydantic import BaseModel
 
+from eve_esi.accounts import AccountsDB, accounts_db_path
 from eve_esi.config import AppConfig, ESI_AUTH_URL, ESI_TOKEN_URL
 
 
@@ -31,16 +32,18 @@ class TokenData(BaseModel):
     refresh_token: str
     expires_at: float
     scopes: list[str]
+    # 'owner' claim of the EVE JWT: changes when the character changes EVE account.
+    owner_hash: Optional[str] = None
 
     @property
     def is_expired(self) -> bool:
         return time.time() >= self.expires_at - 60  # 60s buffer
 
 
-# tokens.json is shared by every client, by threads, and possibly by other
-# processes (e.g. a dashboard). EVE refresh tokens rotate, so two parallel
-# refreshes of the same character would invalidate each other: refreshes and
-# writes are serialized with a thread lock plus an OS file lock (POSIX).
+# Tokens live in accounts.db (see eve_esi.accounts), shared by every client, by
+# threads and by other processes (the dashboard). EVE refresh tokens rotate, so
+# two parallel refreshes of the same character would invalidate each other:
+# refreshes are serialized with a thread lock plus an OS file lock (POSIX).
 _TOKEN_FILE_LOCK = threading.RLock()
 _lock_state = threading.local()
 
@@ -51,34 +54,22 @@ except ImportError:  # Windows: thread lock only
 
 
 class TokenStore:
-    """Manages persistent storage of OAuth tokens."""
+    """OAuth tokens of the linked characters, stored encrypted in accounts.db.
+
+    ``path`` is the legacy tokens.json (``token_storage.path`` in config.yaml):
+    if it exists it is imported once, and accounts.db is created next to it
+    unless ``EVE_ACCOUNTS_DB`` says otherwise.
+    """
 
     def __init__(self, path: str = "tokens.json"):
         self.path = Path(path)
-        self._tokens: dict[int, TokenData] = {}
-        self._load()
-
-    def _load(self) -> None:
+        self.db = AccountsDB(accounts_db_path(self.path))
         if self.path.exists():
-            try:
-                with open(self.path) as f:
-                    data = json.load(f)
-                for char_id_str, token_data in data.items():
-                    self._tokens[int(char_id_str)] = TokenData(**token_data)
-            except (json.JSONDecodeError, Exception):
-                pass  # keep what is already in memory rather than wiping it on save
-
-    def _save(self) -> None:
-        data = {str(k): v.model_dump() for k, v in self._tokens.items()}
-        tmp = self.path.with_name(self.path.name + ".tmp")
-        with open(tmp, "w") as f:
-            json.dump(data, f, indent=2)
-        os.replace(tmp, self.path)  # atomic: readers never see a partial file
+            with self.lock():
+                self.db.import_legacy_tokens(self.path)
 
     def reload(self) -> None:
-        """Re-read the file (another client or process may have changed it)."""
-        with self.lock():
-            self._load()
+        """Kept for callers: the database is always read fresh."""
 
     @contextlib.contextmanager
     def lock(self):
@@ -87,8 +78,9 @@ class TokenStore:
             depth = getattr(_lock_state, "depth", 0)
             fh = None
             if depth == 0 and fcntl is not None:
-                self.path.parent.mkdir(parents=True, exist_ok=True)
-                fh = open(self.path.with_name(self.path.name + ".lock"), "a")
+                lock_path = self.db.path.with_name(self.db.path.name + ".lock")
+                lock_path.parent.mkdir(parents=True, exist_ok=True)
+                fh = open(lock_path, "a")
                 fcntl.flock(fh, fcntl.LOCK_EX)
             _lock_state.depth = depth + 1
             try:
@@ -100,23 +92,19 @@ class TokenStore:
                     fh.close()
 
     def get(self, character_id: int) -> Optional[TokenData]:
-        return self._tokens.get(character_id)
+        data = self.db.get_token(character_id)
+        return TokenData(**data) if data else None
 
     def get_all(self) -> dict[int, TokenData]:
-        return dict(self._tokens)
+        return {t["character_id"]: TokenData(**t) for t in self.db.all_tokens()}
 
     def save_token(self, token: TokenData) -> None:
-        # Reload first: several stores (one per client) may share the file.
         with self.lock():
-            self._load()
-            self._tokens[token.character_id] = token
-            self._save()
+            self.db.save_token(token.model_dump())
 
     def remove(self, character_id: int) -> None:
         with self.lock():
-            self._load()
-            self._tokens.pop(character_id, None)
-            self._save()
+            self.db.remove_character(character_id)
 
 
 class _CallbackHandler(BaseHTTPRequestHandler):
@@ -315,6 +303,7 @@ class EVEAuth:
             refresh_token=token_resp["refresh_token"],
             expires_at=time.time() + token_resp["expires_in"],
             scopes=char_info.get("scopes", []),
+            owner_hash=char_info.get("owner_hash"),
         )
         if save:
             self.token_store.save_token(token)
@@ -355,6 +344,7 @@ class EVEAuth:
             refresh_token=token_resp.get("refresh_token", token.refresh_token),
             expires_at=time.time() + token_resp["expires_in"],
             scopes=char_info.get("scopes", token.scopes),
+            owner_hash=char_info.get("owner_hash") or token.owner_hash,
         )
         self.token_store.save_token(new_token)
         return new_token
@@ -388,6 +378,7 @@ class EVEAuth:
             "character_id": int(parts[2]),
             "character_name": decoded.get("name", "Unknown"),
             "scopes": scp,
+            "owner_hash": decoded.get("owner"),
         }
 
     def logout(self, character_id: int) -> None:

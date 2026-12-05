@@ -7,7 +7,7 @@
 # The proxy forwards https://<your-domain>/ to http://<docker-host>:12430/.
 # Ports are published on all interfaces: restrict access to your proxy with a
 # firewall if this host is reachable from the internet.
-# Persistent data (config.yaml, tokens.json, facilities.json, sde_cache/) is in ./data.
+# Persistent data (config.yaml, accounts.db, sde_cache/) is in ./data.
 services:
   eve-mcp:
     build: .
@@ -24,7 +24,7 @@ services:
   # SSO goes through the MCP's callback by default (EVE_DASHBOARD_PUBLIC_URL
   # must be in .env, which both services read), so eve-mcp must be running.
   # Same image and same ./data as eve-mcp, so both share config.yaml and
-  # tokens.json (characters linked in one appear in the other). Its history
+  # accounts.db (characters linked in one appear in the other). Its history
   # database is ./data/dashboard.db. Keep PUID/PGID the same for both services.
   eve-dashboard:
     build: .

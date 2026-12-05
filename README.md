@@ -33,7 +33,7 @@ graph TB
     A & B & C & D -->|"stdio / MCP protocol"| E
     E --> G
     G --> H
-    F -->|"tokens.json"| G
+    F -->|"accounts.db"| G
     G -->|"HTTPS + JWT Bearer"| I
     F -->|"PKCE / Auth Code flow"| J
 ```
@@ -54,7 +54,7 @@ sequenceDiagram
     SSO->>CLI: Redirect → localhost:8182/callback?code=...
     CLI->>SSO: POST /token (exchange code)
     SSO->>CLI: access_token + refresh_token
-    CLI->>CLI: Store encrypted in tokens.json
+    CLI->>CLI: Store encrypted in accounts.db
     Note over CLI,ESI: All future requests auto-refresh token
     CLI->>ESI: GET /characters/{id}/
     ESI->>CLI: Character data ✓
@@ -123,7 +123,7 @@ eve_sso:
     - "esi-universe.read_structures.v1"
 
 token_storage:
-  path: "tokens.json"
+  path: "tokens.json"   # legacy file: imported once; accounts.db is created next to it
 ```
 
 ---
@@ -134,7 +134,7 @@ token_storage:
 python cli.py login
 ```
 
-A browser window opens for EVE SSO. After you approve, your tokens are saved to `tokens.json`. **Run this once per character.** You can authenticate multiple characters — all tools accept an optional `character_id` parameter.
+A browser window opens for EVE SSO. After you approve, your tokens are saved, encrypted, in `accounts.db`. **Run this once per character.** You can authenticate multiple characters — all tools accept an optional `character_id` parameter.
 
 ---
 
@@ -290,9 +290,31 @@ The image holds the code; everything that must persist lives in a host folder mo
 | File in `/data` | Purpose |
 |---|---|
 | `config.yaml` | Your EVE application credentials (you create it) |
-| `tokens.json` | Character tokens |
-| `facilities.json` | Industry facility profiles |
+| `accounts.db` | Accounts, linked characters, encrypted tokens, industry facility profiles (created on first start) |
+| `token_key` | Token encryption key, generated only when `EVE_TOKEN_KEY` is not set |
 | `sde_cache/` | Static Data Export download |
+
+#### Accounts database
+
+`accounts.db` (SQLite, shared by the MCP and the dashboard) replaces
+`tokens.json` and `facilities.json`. On the first start of this version the two
+files are imported automatically: each is copied to `backup-<timestamp>/` and
+renamed `*.migrated`, so going back to an older image only needs the rename undone.
+All characters land in one account (the admin account); its main is the
+character named in `EVE_MIGRATION_MAIN` (name or ID), else Caitlin Kev, else
+the first character of the file.
+
+Refresh and access tokens are encrypted with a key derived from
+`EVE_TOKEN_KEY` (any long random string). Set it in `.env` so the key is not
+stored next to the data and its backups; without it a key is generated in
+`/data/token_key`. Changing or losing the key makes the stored tokens
+unreadable: the characters must log in again.
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `EVE_ACCOUNTS_DB` | `accounts.db` next to `tokens.json` | Location of the accounts database |
+| `EVE_TOKEN_KEY` | generated in `token_key` | Token encryption key, the same for MCP and dashboard |
+| `EVE_MIGRATION_MAIN` | `Caitlin Kev` | Main character of the account created from `tokens.json` |
 
 **1. Get the code and create the config**
 
@@ -467,9 +489,9 @@ Your data folder is untouched. The SDE inside it updates itself (see the [Indust
 A separate web app (`dashboard/`, command `eve-dashboard`) shows the combined
 finances and assets of all your linked characters, with a per-character
 breakdown. It runs next to the MCP server, on its **own domain and port**
-(8001 in the container, published on host port 12431), and shares the MCP's `config.yaml` and `tokens.json`: a character
+(8001 in the container, published on host port 12431), and shares the MCP's `config.yaml` and `accounts.db`: a character
 linked in one shows up in the other, and token refreshes are safe across the
-two processes (file lock on `tokens.json`).
+two processes (file lock on `accounts.db.lock`).
 
 **Pages** (UI in Italian): Panoramica (income for a month, a date range or
 everything ("Tutto"), ISK/hour, ISK/day, best activity, donuts by source and by
@@ -504,14 +526,14 @@ characters, sync status, missing scopes, add/unlink, sync now).
   **Supercarriers and titans** are only built on a facility marked
   "cantiere supercapital" (the system with the supercapital construction
   upgrade); the plan switches to it and warns when none is marked.
-- *Strutture*: the profiles in `facilities.json` (the same file the MCP uses).
+- *Strutture*: the facility profiles in `accounts.db` (the same ones the MCP uses).
   "Cerca nel sistema" lists the structures in a solar system that any linked
   character can see (structure search, industry jobs, corporation structures)
   plus NPC stations; pick one, choose its rigs and set its taxes. Taxes are per
   kind: manufacturing, capital manufacturing, supercapital manufacturing and
   reactions, shown only where the structure type can run them; a blank kind
   falls back to the manufacturing tax. The "cantiere supercapital" flag
-  (`supercapital_yard` in `facilities.json`, also settable from the MCP's
+  (`supercapital_yard` in the profile, also settable from the MCP's
   `save_industry_facility`) marks the supercapital construction system;
   `calculate_industry_job` warns when a titan/supercarrier is computed elsewhere.
 - *Blueprint*: catalogue of every blueprint of every character, one row per
@@ -620,8 +642,8 @@ what is shown, with `{name}` placeholders. After adding or changing a string run
 `TODO: ...`) and removes unused ones; the test suite fails while a key is
 missing or still `TODO`.
 
-**Login.** "Accedi con EVE Online" on `/login`. Only characters already in
-`tokens.json` can log in; once logged in, "Aggiungi personaggio" links more.
+**Login.** "Accedi con EVE Online" on `/login`. Only characters already linked
+(in `accounts.db`) can log in; once logged in, "Aggiungi personaggio" links more.
 A character not yet linked is refused and its token is not stored. If no
 character is linked at all, the first login needs `EVE_DASHBOARD_SETUP_KEY`
 (defaults to `EVE_MCP_LOGIN_KEY`). Sessions are signed cookies (30 days).
@@ -658,7 +680,7 @@ that, set `EVE_DASHBOARD_OWN_CALLBACK=1` and register
 | `EVE_DASHBOARD_SYNC` | `1` | `0` disables the background sync |
 | `EVE_DASHBOARD_HOST` / `_PORT` | `0.0.0.0` / `8001` in Docker | Listen address inside the container |
 
-Unlinking a character on Personaggi removes its token from `tokens.json`, so
+Unlinking a character on Personaggi removes its token from `accounts.db`, so
 it disappears from the MCP too; its history stays in the database.
 
 ---
@@ -833,7 +855,7 @@ Once connected, you can ask natural language questions:
 
 ## Multi-Character Support
 
-You can authenticate multiple EVE characters. Run `python cli.py login` once per character — all tokens are stored in `tokens.json`.
+You can authenticate multiple EVE characters. Run `python cli.py login` once per character — all tokens are stored, encrypted, in `accounts.db`.
 
 ```bash
 # Log in additional characters (run once per character)
@@ -870,14 +892,14 @@ They combine three data sources:
 |---|---|---|
 | CCP Static Data Export (SDE) | Blueprint materials, products and times; item names, groups and categories; rig and structure bonuses (dogma) | `sde_cache/` (downloaded automatically) |
 | Public ESI | System cost indices, adjusted prices, regional market orders, system security | Fetched live (cost indices and adjusted prices cached for 1 hour) |
-| Your facility profiles | Structure type, system, rigs and industry tax, which ESI does not expose | `facilities.json` |
+| Your facility profiles | Structure type, system, rigs and industry tax, which ESI does not expose | `accounts.db` |
 | Authenticated ESI (optional) | Industry, Advanced Industry and Reactions skill levels of a character | Your existing login (`esi-skills.read_skills.v1`) |
 
 None of the industry tools need a logged-in character: without one, skills are assumed at level 5.
 
 ### 1. Setup
 
-Nothing extra to install beyond the normal [Installation](#installation) or [Docker](#remote-access-and-docker) setup. With Docker, `facilities.json` and `sde_cache/` are created in your data folder. To run the tests as well:
+Nothing extra to install beyond the normal [Installation](#installation) or [Docker](#remote-access-and-docker) setup. With Docker, `accounts.db` and `sde_cache/` are created in your data folder. To run the tests as well:
 
 ```bash
 pip install -e ".[dev]"
@@ -890,7 +912,7 @@ Optional environment variables:
 |---|---|---|
 | `EVE_SDE_DIR` | `sde_cache` | Where the SDE tables are stored |
 | `EVE_SDE_BASE_URL` | `https://sde.evetech.net` | SDE server (change only for a mirror) |
-| `EVE_FACILITIES_PATH` | `facilities.json` | Where facility profiles are stored |
+| `EVE_FACILITIES_PATH` | `facilities.json` | Legacy facility file, imported once into `accounts.db` |
 
 Relative paths are resolved from the directory the MCP server is started in (`/data` in Docker). If your AI client starts the server from another directory, set absolute paths.
 
@@ -949,7 +971,7 @@ This calls `save_industry_facility`, which:
 
 1. resolves the system name through ESI and stores its security status;
 2. looks up each rig by its exact name in the SDE, so its bonuses and security multipliers come from game data;
-3. saves the profile in `facilities.json` (saving the same name again replaces it).
+3. saves the profile in `accounts.db` (saving the same name again replaces it).
 
 Parameters:
 
@@ -978,9 +1000,11 @@ Rigs are recognised by family and activity:
 | `Laboratory Optimization`, invention/research/copy rigs | research | not used by manufacturing/reaction calculations |
 | `Reprocessing Monitor` and other resource rigs | reprocessing | ignored |
 
-#### Editing `facilities.json` by hand
+#### Editing a profile by hand
 
-The file is plain JSON keyed by lower-case profile name. Each rig accepts these fields:
+Profiles are JSON documents in the `facilities` table of `accounts.db`
+(column `profile`, keyed by account and lower-case profile name); edit them
+with `sqlite3` while the services are stopped. Each rig accepts these fields:
 
 ```json
 {
@@ -1152,7 +1176,7 @@ job cost = EIV × (cost index × hull_cost × rig_cost)
 | `Cannot write the SDE cache` / `Permission denied` | The data folder isn't writable by the server's user. In Docker, restart the container (it fixes `/data` ownership at startup) or run `sudo chown -R 1000:1000 data` on the host |
 | `SDE not available and download failed` | The first download needs network access to the SDE server. Check your connection or proxy, then call `sde_update` |
 | `Item '...' not found. Similar: [...]` | Names must match exactly (case-insensitive). Use one of the suggested names or the type ID |
-| A rig is missing from `rigs_applied` | Check the rig name is exact (look for a warning when saving), or set `categories` / `groups` on it in `facilities.json` |
+| A rig is missing from `rigs_applied` | Check the rig name is exact (look for a warning when saving), or set `categories` / `groups` on it in the profile |
 | `skills_note: Character skills unavailable` | No logged-in character or the token lacks `esi-skills.read_skills.v1`; level 5 was assumed for all skills |
 | Cost index is 0 | The system has no recent industry activity in ESI, or no `facility` was given |
 
@@ -1174,7 +1198,7 @@ eve-esi-tool/
 ├── cli.py                 # Command-line interface
 ├── config.example.yaml    # Config template
 ├── config.yaml            # Your config (not committed)
-├── tokens.json            # OAuth tokens (not committed)
+├── accounts.db            # Accounts, encrypted tokens, facility profiles (not committed)
 ├── Dockerfile             # Container image (data in /data)
 ├── docker-compose.yml     # Compose setup (MCP on port 12430, dashboard on 12431, ./data volume)
 ├── .env.example           # Settings for remote/HTTP mode
@@ -1235,7 +1259,8 @@ eve-esi-tool/
 
 ## Security Notes
 
-- `tokens.json` and `config.yaml` are excluded from git via `.gitignore`
+- `accounts.db`, `token_key` and `config.yaml` are excluded from git via `.gitignore`
+- Tokens are encrypted at rest; keep `EVE_TOKEN_KEY` out of the data folder and its backups
 - Tokens are stored locally — never sent to any third party
 - The MCP server only runs when your AI client is active
 - All ESI calls go directly to `esi.evetech.net` over HTTPS

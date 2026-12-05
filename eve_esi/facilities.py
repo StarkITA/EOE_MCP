@@ -2,19 +2,20 @@
 
 ESI does not expose the rigs fitted to a structure nor its industry tax, so the
 user saves them once as a profile and the calculators reuse it. Profiles are
-stored as JSON in ``facilities.json`` (path configurable with
-``EVE_FACILITIES_PATH``).
+stored per account in ``accounts.db`` (see ``eve_esi.accounts``); an old
+``facilities.json`` (``EVE_FACILITIES_PATH``) is imported on first use.
 """
 
 from __future__ import annotations
 
-import json
 import os
 import re
 from pathlib import Path
 from typing import Any, Optional
 
 from pydantic import BaseModel, Field
+
+from eve_esi.accounts import DEFAULT_ACCOUNT_ID, AccountsDB, accounts_db_path
 
 DEFAULT_FACILITIES_PATH = os.environ.get("EVE_FACILITIES_PATH", "facilities.json")
 
@@ -152,25 +153,26 @@ class FacilityProfile(BaseModel):
 
 
 class FacilityStore:
-    """JSON file storage for facility profiles, keyed by lower-case name."""
+    """Facility profiles of one account in accounts.db, keyed by lower-case name.
 
-    def __init__(self, path: Path | str = DEFAULT_FACILITIES_PATH):
+    ``path`` is the legacy facilities.json (``EVE_FACILITIES_PATH``): if it
+    exists it is imported once, and accounts.db is created next to it unless
+    ``EVE_ACCOUNTS_DB`` says otherwise.
+    """
+
+    def __init__(self, path: Path | str = DEFAULT_FACILITIES_PATH,
+                 account_id: int = DEFAULT_ACCOUNT_ID):
         self.path = Path(path)
-
-    def _load(self) -> dict[str, dict[str, Any]]:
-        if not self.path.exists():
-            return {}
-        return json.loads(self.path.read_text())
-
-    def _save(self, data: dict[str, dict[str, Any]]) -> None:
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        self.path.write_text(json.dumps(data, indent=2))
+        self.account_id = account_id
+        self.db = AccountsDB(accounts_db_path(self.path))
+        if self.path.exists():
+            self.db.import_legacy_facilities(self.path, account_id)
 
     def list(self) -> list[FacilityProfile]:
-        return [FacilityProfile(**v) for v in self._load().values()]
+        return [FacilityProfile(**v) for v in self.db.facilities(self.account_id)]
 
     def get(self, name: str) -> Optional[FacilityProfile]:
-        data = self._load().get(name.strip().lower())
+        data = self.db.facility(self.account_id, name.strip().lower())
         return FacilityProfile(**data) if data else None
 
     def save(self, profile: FacilityProfile) -> None:
@@ -179,16 +181,10 @@ class FacilityStore:
                 f"Unknown structure_type '{profile.structure_type}'. "
                 f"Valid: {', '.join(STRUCTURE_TYPES)}"
             )
-        data = self._load()
-        data[profile.name.strip().lower()] = profile.model_dump()
-        self._save(data)
+        self.db.save_facility(self.account_id, profile.name.strip().lower(), profile.model_dump())
 
     def delete(self, name: str) -> bool:
-        data = self._load()
-        if data.pop(name.strip().lower(), None) is None:
-            return False
-        self._save(data)
-        return True
+        return self.db.delete_facility(self.account_id, name.strip().lower())
 
 
 def rig_activity(name: str) -> str:

@@ -155,7 +155,7 @@ def describe_rig(sde: Optional[SDE], rig: RigProfile, sec_class: str) -> dict[st
         "security_multiplier": rb["security_multiplier"],
         "bonus_source": "manual" if any(v is not None for v in (rig.me_bonus, rig.te_bonus, rig.cost_bonus))
                         else "sde_dogma" if has_dogma else "rig_name",
-        "applies_to": applies_to or "unknown: set categories/groups in facilities.json",
+        "applies_to": applies_to or "unknown: set categories/groups in the facility profile",
     }
 
 
