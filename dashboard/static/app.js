@@ -45,6 +45,8 @@
         if ((input.value || input.dataset.autosubmit === "empty") && input.checkValidity())
           input.form.requestSubmit();
       }));
+    root.querySelectorAll("select[data-autosubmit]").forEach((sel) =>
+      sel.addEventListener("change", () => { if (sel.value) sel.form.requestSubmit(); }));
     // Autocomplete from a JSON endpoint into the input's datalist.
     root.querySelectorAll("input[data-suggest]").forEach((input) => {
       const list = document.getElementById(input.getAttribute("list"));

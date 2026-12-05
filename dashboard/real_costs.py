@@ -119,6 +119,31 @@ def remove_entry(db: Database, project_id: int, entry_id: int) -> None:
                          (project_id, "job", row["ref_id"]))
 
 
+def move_entry(db: Database, project_id: int, entry_id: int, to_project: int) -> bool:
+    """Move an entry to another project; a job moved away is not linked back by itself."""
+    row = db.one("SELECT source, ref_id FROM project_costs WHERE id = ? AND project_id = ?",
+                 (entry_id, project_id))
+    if row is None or to_project == project_id or not db.scalar(
+            "SELECT 1 FROM projects WHERE id = ?", (to_project,)):
+        return False
+    with db.connect() as conn:
+        conn.execute("UPDATE project_costs SET project_id = ?, auto = 0 WHERE id = ?",
+                     (to_project, entry_id))
+        if row["ref_id"]:
+            conn.execute("INSERT OR IGNORE INTO project_cost_dismissed VALUES (?, ?, ?)",
+                         (project_id, row["source"], row["ref_id"]))
+            conn.execute("DELETE FROM project_cost_dismissed WHERE project_id = ? AND source = ? "
+                         "AND ref_id = ?", (to_project, row["source"], row["ref_id"]))
+    return True
+
+
+def move_targets(db: Database, project_id: int) -> list[dict]:
+    """Other projects being tracked, where an entry can be moved."""
+    return [dict(r) for r in db.query(
+        """SELECT id, name, closed_at FROM projects WHERE id != ? AND started_at IS NOT NULL
+           ORDER BY closed_at IS NOT NULL, name COLLATE NOCASE""", (project_id,))]
+
+
 def dismiss(db: Database, project_id: int, source: str, ref_id: int) -> None:
     with db.connect() as conn:
         conn.execute("INSERT OR IGNORE INTO project_cost_dismissed VALUES (?, ?, ?)",
@@ -460,6 +485,7 @@ def view(db: Database, sde: Optional[SDE], project: dict, plan: dict) -> dict:
         wanted = wanted_purchases(plan, project["id"], db)
         data["market"] = market_suggestions(db, project["id"], project["started_at"], wanted)
         data["contracts"] = contract_suggestions(db, project["id"], project["started_at"], wanted)
+    data["move_targets"] = move_targets(db, project["id"])
     data["kinds"] = {k: t(v) for k, v in KINDS.items()}
     data["sources"] = {k: t(v) for k, v in SOURCES.items()}
     return data
