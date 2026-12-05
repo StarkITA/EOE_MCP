@@ -115,7 +115,9 @@
     try {
       const target = new URL(form.getAttribute("action") || location.href, location.href);
       const r = await fetch(target, {
-        method: "POST", body: new URLSearchParams(data), credentials: "same-origin",
+        // file uploads (enctype multipart) go as multipart, the rest url-encoded
+        method: "POST", credentials: "same-origin",
+        body: form.enctype === "multipart/form-data" ? data : new URLSearchParams(data),
         headers: { "X-Requested-With": "fetch" } });
       const url = new URL(r.url);
       if (url.origin !== location.origin || url.pathname !== location.pathname) {

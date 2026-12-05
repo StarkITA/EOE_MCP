@@ -712,3 +712,18 @@ def test_language_setting_switches_pages(iweb, ienv):
     assert "Cosa costruire" not in r.text
     r = client.post("/impostazioni", data={"language": "it", "price_source": "esi"})
     assert "Panoramica" in client.get("/").text
+
+
+def test_rift_upload_and_insight_detail(iweb, ienv, tmp_path):
+    from tests.test_dashboard import _rift_db
+    client, _ = iweb
+    _rift_db(tmp_path / "local.db")
+    with open(tmp_path / "local.db", "rb") as f:
+        r = client.post("/impostazioni/importa-rift", files={"file": ("local.db", f)})
+    assert r.status_code == 200 and "Import completato" in r.text and "Old Alt" in r.text
+    r = client.post("/impostazioni/importa-rift", files={"file": ("x.txt", b"hello")})
+    assert "né uno zip" in r.text
+    r = client.get("/finanze?month=2026-06&view=insight&span=1&by=person")
+    assert "Rift Buyer" in r.text and "cp=2112000005" in r.text
+    r = client.get("/finanze?month=2026-06&view=insight&span=1&by=person&cp=2112000005")
+    assert "Dettaglio: Rift Buyer" in r.text and "4 × Tritanium" in r.text

@@ -1,7 +1,8 @@
-{# Finanze › Insight: who you trade the most ISK with. Expects ins, by, span, spans. #}
+{# Finanze › Insight: who you trade the most ISK with. Expects ins, by, span, spans, detail. #}
+{% set base_q = 'month=' ~ ym ~ ('&char=' ~ char if char else '') ~ '&view=insight&span=' ~ span ~ '&by=' ~ by %}
 {% macro who(r) -%}
 <td class="icon">{% if r.kind == 'character' %}<img src="{{ IMAGE_SERVER }}/characters/{{ r.id }}/portrait?size=32" alt="" loading="lazy">{% elif r.kind == 'corporation' %}<img src="{{ IMAGE_SERVER }}/corporations/{{ r.id }}/logo?size=32" alt="" loading="lazy">{% endif %}</td>
-<td><div class="nm">{{ r.name }}</div>
+<td><div class="nm"><a href="/finanze?{{ base_q }}&cp={{ r.id }}#dettaglio" title="{{ _('Vedi le voci') }}">{{ r.name }}</a></div>
   <div class="muted small">{% if r.members is defined %}{% if r.members %}<span class="has-tip" data-tip="{{ r.members|join('&#10;') }}" tabindex="0">{{ _("1 persona") if r.members|length == 1 else _("{n} persone", n=r.members|length) }}</span>{% else %}{{ _("corporazione") }}{% endif %}{% elif r.kind == 'corporation' %}{{ _("corporazione") }}{% else %}{{ r.corporation_name or _("corporazione sconosciuta") }}{% endif %}{% if r.alliance_name %} · {{ r.alliance_name }}{% endif %}</div></td>
 {%- endmacro %}
 {% macro ranking(rows, key, total, color) -%}
@@ -16,6 +17,23 @@
   {% else %}<tr><td colspan="5" class="muted">{{ _("Nessun movimento con altri giocatori in questo periodo.") }}</td></tr>{% endfor %}
 </table>
 {%- endmacro %}
+
+{% if detail %}
+<section class="panel" id="dettaglio">
+  <div class="panel-head"><h2>{{ _("Dettaglio: {name}", name=detail.name) }}</h2><a class="btn ghost" href="/finanze?{{ base_q }}">{{ _("Chiudi") }}</a></div>
+  <p class="muted small">{{ _("Da loro {inc} · a loro {exp} · {n} voci", inc=detail.income|isk, exp=detail.expenses|isk, n=detail.count) }} · {{ _(spans[span]) }}{% if detail.truncated %} · {{ _("mostro le prime {n}", n=detail.rows|length) }}{% endif %}</p>
+  <div class="table-scroll"><table>
+    <tr><th>{{ _("Data (UTC)") }}</th><th>{{ _("Personaggio") }}</th>{% if by == 'corp' %}<th>{{ _("Controparte") }}</th>{% endif %}<th>{{ _("Tipo") }}</th><th>{{ _("Dettaglio") }}</th><th class="num">{{ _("Importo") }}</th></tr>
+    {% for e in detail.rows %}
+    <tr><td class="muted">{{ e.date[:16]|replace('T', ' ') }}</td><td>{{ e.character_name }}</td>
+      {% if by == 'corp' %}<td>{{ e.party_name }}</td>{% endif %}
+      <td>{% if e.source == 'market' %}<span class="tag">{{ _("Vendita") if e.ref_type == 'sell' else _("Acquisto") }}</span>{% else %}<span class="tag">{{ cat_label(e.category) }}</span> {{ e.ref_type|ref_type }}{% endif %}</td>
+      <td class="muted">{% if e.source == 'market' %}{{ '{:,}'.format(e.quantity) }} × {{ e.type_name }} @ {{ e.unit_price|isk }}{% else %}{{ e.description or '' }}{% if e.reason %} · {{ e.reason }}{% endif %}{% endif %}</td>
+      <td class="num {{ 'pos' if e.amount > 0 else 'neg' }}">{{ '{:,.2f}'.format(e.amount) }}</td></tr>
+    {% else %}<tr><td colspan="6" class="muted">{{ _("Nessun movimento.") }}</td></tr>{% endfor %}
+  </table></div>
+</section>
+{% endif %}
 
 <div class="grid g4" style="margin-bottom:18px">
   <div class="tile"><div class="k">{{ _("Controparti") }}</div><div class="v">{{ ins.count }}</div><div class="s">{{ _("{c} clienti · {s} fornitori", c=ins.clients_n, s=ins.suppliers_n) }}</div></div>
@@ -49,5 +67,5 @@
       <td>{% for c in r.cats[:3] %}<span class="tag">{{ cat_label(c) }}</span> {% endfor %}</td></tr>
     {% else %}<tr><td colspan="8" class="muted">{{ _("Nessun movimento con altri giocatori in questo periodo.") }}</td></tr>{% endfor %}
   </table></div>
-  <p class="muted small">{{ _("Mercato dalle transazioni del wallet (quantità × prezzo, chi ha comprato o venduto), il resto dal journal (contratti, donazioni, altri pagamenti). Esclusi NPC (taglie, tasse, broker), escrow e depositi, e i movimenti tra i tuoi personaggi. La corporazione delle persone viene da ESI e si aggiorna ogni settimana; quelle appena comparse si vedono dal prossimo sync.") }}</p>
+  <p class="muted small">{{ _("Mercato dalle transazioni del wallet (quantità × prezzo, chi ha comprato o venduto), il resto dal journal (contratti, donazioni, altri pagamenti). Esclusi NPC (taglie, tasse, broker), escrow e depositi, e i giroconti: movimenti tra i tuoi personaggi (anche quelli importati da RIFT e non ancora collegati) e con le loro corporazioni. La corporazione delle persone viene da ESI e si aggiorna ogni settimana; quelle appena comparse si vedono dal prossimo sync.") }}</p>
 </section>

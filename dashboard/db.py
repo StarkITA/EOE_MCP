@@ -238,6 +238,12 @@ CREATE TABLE IF NOT EXISTS names (
     system_id        INTEGER
 );
 
+CREATE TABLE IF NOT EXISTS own_characters (  -- your characters with imported history
+    character_id     INTEGER PRIMARY KEY,     -- (RIFT), linked or not yet: their rows
+    name             TEXT,                    -- stay hidden until linked, but ISK moved
+    source           TEXT                     -- to/from them is never income or expense
+);
+
 CREATE TABLE IF NOT EXISTS affiliations (   -- corporation of other players (counterparties)
     character_id     INTEGER PRIMARY KEY,
     corporation_id   INTEGER,

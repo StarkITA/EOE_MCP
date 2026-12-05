@@ -4,7 +4,7 @@
 ``_()`` in the templates and to ``t()``/``N_()`` in the dashboard's Python
 code, then adds the missing keys to ``locales/*.json`` (Italian: the key
 itself; other languages: the key prefixed with ``TODO:`` so it is easy to
-find and translate) and lists keys no longer used. ``--check`` only reports
+find and translate) and removes keys no longer used. ``--check`` only reports
 and exits 1 when something is missing (the test suite runs the same check).
 """
 
@@ -80,11 +80,13 @@ def main(argv: list[str]) -> int:
         for k in missing:
             print(f"  + {k}")
         for k in unused:
-            print(f"  ? unused: {k}")
+            print(f"  - unused: {k}")
         bad |= bool(missing or todo)
-        if not check and missing:
+        if not check and (missing or unused):
             for k in missing:
                 data[k] = k if lang == "it" else f"TODO: {k}"
+            for k in unused:
+                del data[k]
             write(lang, data)
     return 1 if check and bad else 0
 

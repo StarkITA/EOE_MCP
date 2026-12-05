@@ -51,4 +51,14 @@
   <form method="post" action="/impostazioni/prezzi/aggiorna"><button class="ghost" type="submit">{{ _("Aggiorna prezzi ora") }}</button></form>
 </div>
 {% endif %}
+<section class="panel" id="rift">
+  <h2>{{ _("Importa storico da RIFT") }}</h2>
+  <p class="muted small">{{ _("ESI dà solo gli ultimi 30 giorni di journal. Se usi RIFT, il suo file local.db (nella cartella dati di RIFT) contiene lo storico che ha scaricato: caricalo qui, da solo o come zip della cartella. Importo journal, transazioni di mercato e corporazioni delle controparti; le voci già presenti non vengono duplicate e puoi reimportare quando vuoi. Anche i personaggi non ancora collegati vengono importati: i loro dati compaiono quando li colleghi. Dallo zip leggo solo local.db.") }}</p>
+  {% if rift_error %}<div class="notice err">{{ rift_error }}</div>{% endif %}
+  {% if rift %}<div class="notice">{% if rift_done %}{{ _("Import completato.") }} {% endif %}{{ _("Ultimo import {at}: {j} voci di journal e {t} transazioni nuove, dal {first} al {last}, {c} personaggi.", at=rift.at, j='{:,}'.format(rift.journal), t='{:,}'.format(rift.transactions), first=rift.first or '—', last=rift.last or '—', c=rift.characters) }}{% if rift.unassigned %} {{ _("{n} transazioni senza personaggio in RIFT: i loro ISK restano nel journal.", n='{:,}'.format(rift.unassigned)) }}{% endif %}{% if not_linked %}<br>{{ _("Non ancora collegati (dati pronti per quando li colleghi): {names}", names=not_linked|join(', ')) }}{% endif %}</div>{% endif %}
+  <form method="post" action="/impostazioni/importa-rift" enctype="multipart/form-data" class="inline">
+    <input type="file" name="file" accept=".db,.zip" required>
+    <button type="submit">{{ _("Importa") }}</button>
+  </form>
+</section>
 {% endblock %}

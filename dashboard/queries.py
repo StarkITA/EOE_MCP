@@ -19,9 +19,13 @@ from dashboard.categories import CATEGORIES
 from dashboard.db import Database
 from dashboard.i18n import N_, t
 
+# OWN: linked characters, the only ones shown. MINE: also your characters known
+# from imported history but not linked yet (their rows wait in the database);
+# ISK between any two of MINE is a transfer, not income or expense.
 OWN = "(SELECT character_id FROM characters)"
-COUNTED = (f"j.category != 'Neutro' AND NOT (COALESCE(j.first_party_id, 0) IN {OWN} "
-           f"AND COALESCE(j.second_party_id, 0) IN {OWN}) AND j.character_id IN {OWN}")
+MINE = f"({OWN[1:-1]} UNION SELECT character_id FROM own_characters)"
+COUNTED = (f"j.category != 'Neutro' AND NOT (COALESCE(j.first_party_id, 0) IN {MINE} "
+           f"AND COALESCE(j.second_party_id, 0) IN {MINE}) AND j.character_id IN {OWN}")
 MINING_VALUE = "m.quantity * COALESCE(p.price, 0)"
 
 MONTHS_IT = [N_("gennaio"), N_("febbraio"), N_("marzo"), N_("aprile"), N_("maggio"),
@@ -66,7 +70,8 @@ def valid_month(value: Optional[str]) -> str:
 
 
 def available_months(db: Database) -> list[str]:
-    rows = db.query("SELECT DISTINCT substr(date, 1, 7) AS ym FROM journal "
+    rows = db.query(f"SELECT DISTINCT substr(date, 1, 7) AS ym FROM journal "
+                    f"WHERE character_id IN {OWN} "
                     "UNION SELECT DISTINCT substr(date, 1, 7) FROM mining ORDER BY ym DESC")
     months = [r["ym"] for r in rows]
     cur = current_month()
@@ -316,8 +321,8 @@ def journal_page(db: Database, ym: str, character_id: Optional[int] = None,
     total = int(db.scalar(f"SELECT COUNT(*) FROM journal j WHERE {cond}", tuple(params), 0))
     rows = db.query(
         f"""SELECT j.*, c.name AS character_name,
-                   (COALESCE(j.first_party_id, 0) IN {OWN}
-                    AND COALESCE(j.second_party_id, 0) IN {OWN}) AS internal
+                   (COALESCE(j.first_party_id, 0) IN {MINE}
+                    AND COALESCE(j.second_party_id, 0) IN {MINE}) AS internal
             FROM journal j JOIN characters c ON c.character_id = j.character_id
             WHERE {cond} ORDER BY j.date DESC, j.id DESC LIMIT ? OFFSET ?""",
         tuple(params) + (per_page, (page - 1) * per_page))
@@ -517,7 +522,8 @@ def contract_view(db: Database, ym: str, character_id: Optional[int] = None) -> 
             JOIN characters c ON c.character_id = j.character_id
             WHERE {where} ORDER BY j.date DESC""", tuple(params))]
 
-    own = {c["character_id"] for c in characters(db)}
+    own = {c["character_id"] for c in characters(db)} | {
+        r["character_id"] for r in db.query("SELECT character_id FROM own_characters")}
     names = {}
 
     def name(i: Optional[int]) -> str:
@@ -583,6 +589,8 @@ def contract_view(db: Database, ym: str, character_id: Optional[int] = None) -> 
 INSIGHT_SPANS = {"1": N_("Mese selezionato"), "3": N_("Ultimi 3 mesi"),
                  "12": N_("Ultimi 12 mesi"), "all": N_("Tutto lo storico")}
 NPC_IDS = "BETWEEN 500000 AND 3999999"  # factions, NPC corporations, agents
+# Corporations of your characters: wallet moves with them are transfers too.
+OWN_CORPS = "(SELECT corporation_id FROM characters WHERE corporation_id IS NOT NULL)"
 
 
 def span_bounds(ym: str, span: str) -> tuple[Optional[str], str]:
@@ -593,18 +601,10 @@ def span_bounds(ym: str, span: str) -> tuple[Optional[str], str]:
     return month_bounds(shift_month(ym, -(int(span) - 1)))[0], end
 
 
-def counterparties(db: Database, start: Optional[str], end: str,
-                   character_id: Optional[int] = None) -> list[dict]:
-    """ISK exchanged with each other player or corporation in [start, end).
-
-    Market trades come from wallet transactions (buyer/seller = client_id,
-    value = quantity × unit price); everything else (contracts, donations…)
-    from the journal, with the party that isn't one of your characters.
-    Left out: NPCs (bounties, taxes, broker fees), escrow/deposits (Neutro)
-    and ISK moved between your own characters, as in the other totals.
-    income = what they paid you (clients), expenses = what you paid them
-    (suppliers).
-    """
+def _counterparty_rows(db: Database, start: Optional[str], end: str,
+                       character_id: Optional[int] = None,
+                       only: Optional[list[int]] = None) -> list:
+    """The journal entries and market transactions counterparties() adds up."""
     where_j, where_t, params_j, params_t = ["j.date < ?"], ["t.date < ?"], [end], [end]
     if start:
         where_j.append("j.date >= ?"); params_j.append(start)
@@ -612,20 +612,75 @@ def counterparties(db: Database, start: Optional[str], end: str,
     if character_id:
         where_j.append("j.character_id = ?"); params_j.append(character_id)
         where_t.append("t.character_id = ?"); params_t.append(character_id)
-    rows = db.query(
-        f"""SELECT cp, amount, category FROM (
-              SELECT CASE WHEN j.first_party_id IN {OWN} THEN j.second_party_id
-                          ELSE j.first_party_id END AS cp, j.amount, j.category
+    extra, params_o = "", []
+    if only:
+        extra = f" AND cp IN ({','.join('?' * len(only))})"
+        params_o = list(only)
+    return db.query(
+        f"""SELECT * FROM (
+              SELECT CASE WHEN j.first_party_id IN {MINE} THEN j.second_party_id
+                          ELSE j.first_party_id END AS cp, j.amount, j.category,
+                     j.date, j.character_id, 'journal' AS source, j.ref_type,
+                     j.description, j.reason, NULL AS type_id, NULL AS quantity,
+                     NULL AS unit_price
               FROM journal j
-              WHERE {COUNTED} AND j.ref_type != 'market_transaction'
+              WHERE {COUNTED}
+                AND (j.ref_type != 'market_transaction' OR NOT EXISTS (
+                     SELECT 1 FROM transactions t2 WHERE t2.character_id = j.character_id
+                       AND t2.journal_ref_id = j.id))
                 AND {' AND '.join(where_j)}
               UNION ALL
               SELECT t.client_id, CASE WHEN t.is_buy THEN -1 ELSE 1 END
-                                  * t.quantity * t.unit_price, 'Mercato'
+                                  * t.quantity * t.unit_price, 'Mercato',
+                     t.date, t.character_id, 'market', CASE WHEN t.is_buy THEN 'buy'
+                     ELSE 'sell' END, NULL, NULL, t.type_id, t.quantity, t.unit_price
               FROM transactions t
               WHERE t.character_id IN {OWN} AND {' AND '.join(where_t)}
             ) WHERE cp IS NOT NULL AND cp != 0 AND NOT (cp {NPC_IDS})
-              AND cp NOT IN {OWN}""", (*params_j, *params_t))
+              AND cp NOT IN {MINE} AND cp NOT IN {OWN_CORPS}{extra}
+            ORDER BY date DESC""", (*params_j, *params_t, *params_o))
+
+
+def counterparty_detail(db: Database, ym: str, span: str, cp: int, by: str,
+                        character_id: Optional[int] = None, limit: int = 1000) -> dict:
+    """Entries behind one row of Insight (a person, or a corporation and its people)."""
+    start, end = span_bounds(ym, span)
+    ids = [cp]
+    if by == "corp":
+        ids += [r["character_id"] for r in db.query(
+            "SELECT character_id FROM affiliations WHERE corporation_id = ?", (cp,))]
+    rows = [dict(r) for r in _counterparty_rows(db, start, end, character_id, ids)]
+    lookup = {r["id"]: r["name"] for r in db.query(
+        f"SELECT id, name FROM names WHERE id IN ({','.join('?' * len(ids))})", tuple(ids))}
+    chars = {c["character_id"]: c["name"] for c in characters(db)}
+    types = {r["id"]: r["name"] for r in db.query(
+        "SELECT id, name FROM names WHERE id IN (SELECT DISTINCT type_id FROM transactions)")}
+    for r in rows:
+        r["character_name"] = chars.get(r["character_id"], f"#{r['character_id']}")
+        r["party_name"] = lookup.get(r["cp"], f"#{r['cp']}")
+        r["type_name"] = types.get(r["type_id"], f"#{r['type_id']}") if r["type_id"] else None
+    return {"id": cp, "name": lookup.get(cp, f"#{cp}"), "by": by, "count": len(rows),
+            "income": sum(r["amount"] for r in rows if r["amount"] > 0),
+            "expenses": -sum(r["amount"] for r in rows if r["amount"] < 0),
+            "rows": rows[:limit], "truncated": len(rows) > limit}
+
+
+def counterparties(db: Database, start: Optional[str], end: str,
+                   character_id: Optional[int] = None) -> list[dict]:
+    """ISK exchanged with each other player or corporation in [start, end).
+
+    Market trades come from wallet transactions (buyer/seller = client_id,
+    value = quantity × unit price), or from the journal entry when its
+    transaction is missing (history imported from RIFT); everything else
+    (contracts, donations…) from the journal, with the party that isn't one of your characters.
+    Left out: NPCs (bounties, taxes, broker fees), escrow/deposits (Neutro),
+    ISK moved between your own characters (linked or known from an import)
+    and to/from your characters' corporations: transfers ("giroconti"), not
+    clients or suppliers.
+    income = what they paid you (clients), expenses = what you paid them
+    (suppliers).
+    """
+    rows = _counterparty_rows(db, start, end, character_id)
     agg: dict[int, dict] = {}
     for r in rows:
         a = agg.setdefault(r["cp"], {"id": r["cp"], "income": 0.0, "expenses": 0.0, "n": 0,
