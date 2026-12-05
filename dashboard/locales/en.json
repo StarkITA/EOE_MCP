@@ -311,6 +311,7 @@
   "Oggetti di maggior valore": "Most valuable items",
   "Oggetti non ancora scaricati da ESI.": "Items not downloaded from ESI yet.",
   "Oggetto": "Item",
+  "Oggetto non noto: transazione di mercato non disponibile (non arrivata da ESI né dall'import di RIFT).": "Item unknown: market transaction not available (not received from ESI nor from the RIFT import).",
   "Oltre ME {me}: ME {next} richiederebbe {time} di ricerca in più.": "Beyond ME {me}: ME {next} would take {time} more research.",
   "Operazione non consentita": "Operation not allowed",
   "Ordini aperti ({n})": "Open orders ({n})",

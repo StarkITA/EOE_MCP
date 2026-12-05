@@ -9,9 +9,12 @@ Read from it, never written:
 - ``WalletJournalEntries``: ESI journal ids, ``characterId``, ``date`` in
   epoch milliseconds -> ``journal`` (corporation wallets skipped).
 - ``WalletTransactions``: no character column; the owner comes from the
-  journal entry named by ``journalRefId``. Transactions whose entry RIFT
-  didn't keep can't be assigned and are skipped (their ISK is still in the
-  journal ``market_transaction`` entry, which Insight uses as a fallback).
+  journal entry whose context is the transaction (``market_transaction`` for
+  sales and direct buys, ``market_escrow`` for buy orders), else from the
+  entry named by ``journalRefId``. Transactions with neither can't be
+  assigned and are skipped.
+- RIFT stores context types as enum names (``Contract``, ``MarketTransaction``);
+  they are saved as ESI's (``contract_id``, ``market_transaction_id``).
 - ``CharacterAffiliations`` -> ``affiliations`` (only where we have none).
 - ``Characters2`` (name cache) -> ``names`` for counterparties.
 
@@ -39,6 +42,14 @@ from dashboard.db import Database
 from dashboard.i18n import t
 
 REQUIRED = {"WalletJournalEntries", "WalletTransactions"}
+# RIFT's context type enum -> ESI context_id_type
+CONTEXT_TYPES = {
+    "Alliance": "alliance_id", "Character": "character_id", "Contract": "contract_id",
+    "Corporation": "corporation_id", "EveSystem": "eve_system",
+    "IndustryJob": "industry_job_id", "MarketTransaction": "market_transaction_id",
+    "Planet": "planet_id", "Station": "station_id", "Structure": "structure_id",
+    "System": "system_id", "Type": "type_id",
+}
 MAX_DB_BYTES = 2 * 1024 ** 3
 
 
@@ -98,15 +109,20 @@ def _copy(db: Database, src: sqlite3.Connection, tables: set[str]) -> dict[str, 
                              "affiliations": 0, "names": 0, "characters": 0,
                              "not_linked": [], "first": None, "last": None}
     owner: dict[int, int] = {}  # journal id -> character
+    by_tx: dict[int, int] = {}  # transaction id -> character (journal context)
     rows = []
     for e in src.execute(
             "SELECT * FROM WalletJournalEntries WHERE NOT isCorporationWallet "
             "AND characterId IS NOT NULL"):
         cid = e["characterId"]
         owner[e["id"]] = cid
+        if e["contextIdType"] == "MarketTransaction" and e["contextId"] and \
+                e["refType"] in ("market_transaction", "market_escrow"):
+            by_tx[e["contextId"]] = cid
         rows.append((e["id"], cid, _iso(e["date"]), e["refType"], categorize(e["refType"]),
                      e["amount"] or 0.0, e["balance"], e["firstPartyId"], e["secondPartyId"],
-                     e["description"], e["reason"], e["contextId"], e["contextIdType"],
+                     e["description"], e["reason"], e["contextId"],
+                     CONTEXT_TYPES.get(e["contextIdType"], e["contextIdType"]),
                      e["tax"]))
     mine = set(owner.values())
     if rows:
@@ -115,7 +131,7 @@ def _copy(db: Database, src: sqlite3.Connection, tables: set[str]) -> dict[str, 
 
     tx = []
     for r in src.execute("SELECT * FROM WalletTransactions"):
-        cid = owner.get(r["journalRefId"])
+        cid = by_tx.get(r["transactionId"]) or owner.get(r["journalRefId"])
         if cid is None:
             stats["unassigned"] += 1
             continue

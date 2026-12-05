@@ -627,7 +627,9 @@ def _counterparty_rows(db: Database, start: Optional[str], end: str,
               WHERE {COUNTED}
                 AND (j.ref_type != 'market_transaction' OR NOT EXISTS (
                      SELECT 1 FROM transactions t2 WHERE t2.character_id = j.character_id
-                       AND t2.journal_ref_id = j.id))
+                       AND (t2.journal_ref_id = j.id
+                            OR (j.context_id_type = 'market_transaction_id'
+                                AND t2.transaction_id = j.context_id))))
                 AND {' AND '.join(where_j)}
               UNION ALL
               SELECT t.client_id, CASE WHEN t.is_buy THEN -1 ELSE 1 END
