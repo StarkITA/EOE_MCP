@@ -18,6 +18,7 @@ import requests
 from eve_esi.auth import EVEAuth
 from eve_esi.client import ESIClient, ESIError
 from eve_esi.config import AppConfig
+from eve_esi.endpoints import characters as esi_characters
 from eve_esi.endpoints import history, universe
 
 from dashboard import i18n, pricing
@@ -64,6 +65,9 @@ PRICES_INTERVAL = 6 * 3600
 COST_INDEX_INTERVAL = 3600
 JANICE_INTERVAL = 3600
 SYSTEMS_INTERVAL = 7 * 24 * 3600
+AFFILIATION_MAX_AGE = 7 * 24 * 3600   # corporation of counterparties
+# NPC ids (factions, NPC corporations, agents): never a client or supplier.
+NPC_IDS = "BETWEEN 500000 AND 3999999"
 ERROR_RETRY = 10 * 60
 SCOPE_RETRY = 6 * 3600
 
@@ -489,7 +493,7 @@ class Syncer:
     def _resolve_names(self, config: AppConfig, public: ESIClient, tokens: dict) -> None:
         """Look up names for new type/location/corporation ids (cached forever)."""
         missing = [r[0] for r in self.db.query(
-            """SELECT DISTINCT id FROM (
+            f"""SELECT DISTINCT id FROM (
                  SELECT type_id AS id FROM assets UNION SELECT type_id FROM transactions
                  UNION SELECT type_id FROM orders UNION SELECT type_id FROM mining
                  UNION SELECT solar_system_id FROM mining
@@ -506,9 +510,21 @@ class Syncer:
                  UNION SELECT assignee_id FROM contracts
                  UNION SELECT start_location_id FROM contracts
                  UNION SELECT end_location_id FROM contracts
-                 UNION SELECT first_party_id FROM journal WHERE category = 'Contratti'
-                 UNION SELECT second_party_id FROM journal WHERE category = 'Contratti'
+                 UNION SELECT first_party_id FROM journal WHERE NOT (first_party_id {NPC_IDS})
+                 UNION SELECT second_party_id FROM journal WHERE NOT (second_party_id {NPC_IDS})
+                 UNION SELECT client_id FROM transactions WHERE NOT (client_id {NPC_IDS})
                ) WHERE id IS NOT NULL AND id NOT IN (SELECT id FROM names)""")]
+        self._store_names(config, public, tokens, missing)
+        self._refresh_affiliations(public, tokens)
+        self._refresh_counterparty_affiliations(public)
+        extra = [r[0] for r in self.db.query(
+            """SELECT DISTINCT id FROM (SELECT corporation_id AS id FROM affiliations
+                 UNION SELECT alliance_id FROM affiliations)
+               WHERE id IS NOT NULL AND id NOT IN (SELECT id FROM names)""")]
+        self._store_names(config, public, tokens, extra)
+
+    def _store_names(self, config: AppConfig, public: ESIClient, tokens: dict,
+                     missing: list[int]) -> None:
         structures = [i for i in missing if is_structure(i)]
         plain = [i for i in missing if not is_structure(i) and i < 2_147_483_647]
         rows: list[tuple] = []
@@ -531,7 +547,33 @@ class Syncer:
                 conn.executemany(
                     "INSERT OR REPLACE INTO names(id, name, category, system_id) "
                     "VALUES (?, ?, ?, ?)", rows)
-        self._refresh_affiliations(public, tokens)
+
+    def _refresh_counterparty_affiliations(self, public: ESIClient, limit: int = 5000) -> None:
+        """Corporation and alliance of the players you trade with (weekly)."""
+        cutoff = iso(utcnow() - timedelta(seconds=AFFILIATION_MAX_AGE))
+        ids = [r[0] for r in self.db.query(
+            f"""SELECT n.id FROM names n LEFT JOIN affiliations a ON a.character_id = n.id
+               WHERE n.category = 'character' AND NOT (n.id {NPC_IDS})
+                 AND n.id NOT IN (SELECT character_id FROM characters)
+                 AND (a.updated_at IS NULL OR a.updated_at < ?)
+                 AND n.id IN (SELECT first_party_id FROM journal
+                              UNION SELECT second_party_id FROM journal
+                              UNION SELECT client_id FROM transactions)
+               LIMIT ?""", (cutoff, limit))]
+        rows: list[tuple] = []
+        now = iso(utcnow())
+        for i in range(0, len(ids), 1000):
+            chunk = ids[i:i + 1000]
+            try:
+                found = esi_characters.get_affiliations(public, chunk)
+            except ESIError as e:  # e.g. a deleted character in the chunk
+                log.info("affiliation lookup failed for %d ids: %s", len(chunk), e)
+                continue
+            rows += [(a["character_id"], a.get("corporation_id"), a.get("alliance_id"), now)
+                     for a in found]
+        if rows:
+            with self.db.connect() as conn:
+                conn.executemany("INSERT OR REPLACE INTO affiliations VALUES (?, ?, ?, ?)", rows)
 
     def _structure_name(self, config: AppConfig, structure_id: int, tokens: dict) -> tuple:
         owners = [r[0] for r in self.db.query(

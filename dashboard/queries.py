@@ -576,3 +576,135 @@ def contract_view(db: Database, ym: str, character_id: Optional[int] = None) -> 
         "expenses": sum(g["expenses"] for g in out),
         "count": sum(1 for g in out if g["contract_id"] is not None),
     }
+
+
+# ── insight: clients and suppliers ──────────────────────────────
+
+INSIGHT_SPANS = {"1": N_("Mese selezionato"), "3": N_("Ultimi 3 mesi"),
+                 "12": N_("Ultimi 12 mesi"), "all": N_("Tutto lo storico")}
+NPC_IDS = "BETWEEN 500000 AND 3999999"  # factions, NPC corporations, agents
+
+
+def span_bounds(ym: str, span: str) -> tuple[Optional[str], str]:
+    """Period ending with month ym: 1, 3 or 12 months, or everything before it."""
+    end = month_bounds(ym)[1]
+    if span == "all":
+        return None, end
+    return month_bounds(shift_month(ym, -(int(span) - 1)))[0], end
+
+
+def counterparties(db: Database, start: Optional[str], end: str,
+                   character_id: Optional[int] = None) -> list[dict]:
+    """ISK exchanged with each other player or corporation in [start, end).
+
+    Market trades come from wallet transactions (buyer/seller = client_id,
+    value = quantity × unit price); everything else (contracts, donations…)
+    from the journal, with the party that isn't one of your characters.
+    Left out: NPCs (bounties, taxes, broker fees), escrow/deposits (Neutro)
+    and ISK moved between your own characters, as in the other totals.
+    income = what they paid you (clients), expenses = what you paid them
+    (suppliers).
+    """
+    where_j, where_t, params_j, params_t = ["j.date < ?"], ["t.date < ?"], [end], [end]
+    if start:
+        where_j.append("j.date >= ?"); params_j.append(start)
+        where_t.append("t.date >= ?"); params_t.append(start)
+    if character_id:
+        where_j.append("j.character_id = ?"); params_j.append(character_id)
+        where_t.append("t.character_id = ?"); params_t.append(character_id)
+    rows = db.query(
+        f"""SELECT cp, amount, category FROM (
+              SELECT CASE WHEN j.first_party_id IN {OWN} THEN j.second_party_id
+                          ELSE j.first_party_id END AS cp, j.amount, j.category
+              FROM journal j
+              WHERE {COUNTED} AND j.ref_type != 'market_transaction'
+                AND {' AND '.join(where_j)}
+              UNION ALL
+              SELECT t.client_id, CASE WHEN t.is_buy THEN -1 ELSE 1 END
+                                  * t.quantity * t.unit_price, 'Mercato'
+              FROM transactions t
+              WHERE t.character_id IN {OWN} AND {' AND '.join(where_t)}
+            ) WHERE cp IS NOT NULL AND cp != 0 AND NOT (cp {NPC_IDS})
+              AND cp NOT IN {OWN}""", (*params_j, *params_t))
+    agg: dict[int, dict] = {}
+    for r in rows:
+        a = agg.setdefault(r["cp"], {"id": r["cp"], "income": 0.0, "expenses": 0.0, "n": 0,
+                                     "cats": defaultdict(float)})
+        if r["amount"] > 0:
+            a["income"] += r["amount"]
+        else:
+            a["expenses"] -= r["amount"]
+        a["n"] += 1
+        a["cats"][r["category"]] += abs(r["amount"])
+    if not agg:
+        return []
+    info = {r["id"]: dict(r) for r in db.query(
+        f"""SELECT n.id, n.name, n.category, a.corporation_id, a.alliance_id,
+                   corp.name AS corporation_name, ally.name AS alliance_name
+            FROM names n
+            LEFT JOIN affiliations a ON a.character_id = n.id
+            LEFT JOIN names corp ON corp.id = a.corporation_id
+            LEFT JOIN names ally ON ally.id = a.alliance_id
+            WHERE n.id IN ({','.join('?' * len(agg))})""", tuple(agg))}
+    out = []
+    for cid, a in agg.items():
+        i = info.get(cid, {})
+        kind = i.get("category") or "unknown"
+        corp_id = cid if kind == "corporation" else i.get("corporation_id")
+        out.append({
+            **a, "kind": kind, "name": i.get("name") or f"#{cid}",
+            "corporation_id": corp_id,
+            "corporation_name": i.get("name") if kind == "corporation"
+            else i.get("corporation_name"),
+            "alliance_name": i.get("alliance_name"),
+            "total": a["income"] + a["expenses"],
+            "cat_volume": dict(a["cats"]),
+            "cats": [c for c, _ in sorted(a["cats"].items(), key=lambda kv: -kv[1])],
+        })
+    return out
+
+
+def group_by_corporation(people: list[dict]) -> list[dict]:
+    """Sum counterparties per corporation (characters whose corporation is unknown
+    stay on their own)."""
+    corps: dict[int, dict] = {}
+    alone: list[dict] = []
+    for p in people:
+        if not p["corporation_id"]:
+            alone.append(p)
+            continue
+        c = corps.setdefault(p["corporation_id"], {
+            "id": p["corporation_id"], "kind": "corporation",
+            "name": p["corporation_name"] or f"#{p['corporation_id']}",
+            "alliance_name": p["alliance_name"], "income": 0.0, "expenses": 0.0, "n": 0,
+            "members": [], "cats": defaultdict(float)})
+        c["income"] += p["income"]
+        c["expenses"] += p["expenses"]
+        c["n"] += p["n"]
+        if p["kind"] != "corporation":
+            c["members"].append(p["name"])
+        for cat, v in p["cat_volume"].items():
+            c["cats"][cat] += v
+    for c in corps.values():
+        c["total"] = c["income"] + c["expenses"]
+        c["cats"] = [k for k, _ in sorted(c["cats"].items(), key=lambda kv: -kv[1])]
+        c["members"].sort(key=str.lower)
+    return list(corps.values()) + alone
+
+
+def insight(db: Database, ym: str, span: str, by: str,
+            character_id: Optional[int] = None, top: int = 15) -> dict:
+    start, end = span_bounds(ym, span)
+    people = counterparties(db, start, end, character_id)
+    rows = group_by_corporation(people) if by == "corp" else people
+    income = sum(r["income"] for r in rows)
+    expenses = sum(r["expenses"] for r in rows)
+    clients = sorted((r for r in rows if r["income"] > 0), key=lambda r: -r["income"])
+    suppliers = sorted((r for r in rows if r["expenses"] > 0), key=lambda r: -r["expenses"])
+    by_volume = sorted(rows, key=lambda r: -r["total"])
+    return {
+        "start": start, "end": end, "count": len(rows), "income": income,
+        "expenses": expenses, "clients": clients[:top], "suppliers": suppliers[:top],
+        "by_volume": by_volume[:top * 2],
+        "clients_n": len(clients), "suppliers_n": len(suppliers),
+    }

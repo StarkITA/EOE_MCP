@@ -1,0 +1,53 @@
+{# Finanze › Insight: who you trade the most ISK with. Expects ins, by, span, spans. #}
+{% macro who(r) -%}
+<td class="icon">{% if r.kind == 'character' %}<img src="{{ IMAGE_SERVER }}/characters/{{ r.id }}/portrait?size=32" alt="" loading="lazy">{% elif r.kind == 'corporation' %}<img src="{{ IMAGE_SERVER }}/corporations/{{ r.id }}/logo?size=32" alt="" loading="lazy">{% endif %}</td>
+<td><div class="nm">{{ r.name }}</div>
+  <div class="muted small">{% if r.members is defined %}{% if r.members %}<span class="has-tip" data-tip="{{ r.members|join('&#10;') }}" tabindex="0">{{ _("1 persona") if r.members|length == 1 else _("{n} persone", n=r.members|length) }}</span>{% else %}{{ _("corporazione") }}{% endif %}{% elif r.kind == 'corporation' %}{{ _("corporazione") }}{% else %}{{ r.corporation_name or _("corporazione sconosciuta") }}{% endif %}{% if r.alliance_name %} · {{ r.alliance_name }}{% endif %}</div></td>
+{%- endmacro %}
+{% macro ranking(rows, key, total, color) -%}
+<table class="rank">
+  <tr><th></th><th>{{ _("Persona") if by == 'person' else _("Corporazione") }}</th><th class="num">ISK</th><th class="num">%</th><th class="num">{{ _("Voci") }}</th></tr>
+  {% for r in rows %}{% set pct = 100 * r[key] / total if total else 0 %}
+  <tr>{{ who(r) }}
+    <td class="num">{{ r[key]|isk }}<div class="share"><span style="width:{{ '%.1f'|format(pct) }}%;background:{{ color }}"></span></div></td>
+    <td class="num muted">{{ '%.1f'|format(pct) }}%</td>
+    <td class="num muted">{{ r.n }}</td></tr>
+  <tr class="sub-row"><td></td><td colspan="4">{% for c in r.cats[:3] %}<span class="tag">{{ cat_label(c) }}</span> {% endfor %}</td></tr>
+  {% else %}<tr><td colspan="5" class="muted">{{ _("Nessun movimento con altri giocatori in questo periodo.") }}</td></tr>{% endfor %}
+</table>
+{%- endmacro %}
+
+<div class="grid g4" style="margin-bottom:18px">
+  <div class="tile"><div class="k">{{ _("Controparti") }}</div><div class="v">{{ ins.count }}</div><div class="s">{{ _("{c} clienti · {s} fornitori", c=ins.clients_n, s=ins.suppliers_n) }}</div></div>
+  <div class="tile"><div class="k">{{ _("Incassato da altri") }}</div><div class="v pos">{{ ins.income|isk }}</div><div class="s">{{ _(spans[span]) }}</div></div>
+  <div class="tile"><div class="k">{{ _("Pagato ad altri") }}</div><div class="v neg">{{ ins.expenses|isk }}</div><div class="s">{{ _(spans[span]) }}</div></div>
+  <div class="tile"><div class="k">{{ _("Principale cliente") }}</div><div class="v small-v">{{ ins.clients[0].name if ins.clients else '—' }}</div><div class="s">{% if ins.clients %}{{ ins.clients[0].income|isk }} ISK{% endif %}{% if ins.suppliers %} · {{ _("fornitore: {name}", name=ins.suppliers[0].name) }}{% endif %}</div></div>
+</div>
+
+<div class="split">
+  <section class="panel">
+    <h2>{{ _("Principali clienti") }}</h2>
+    <p class="muted small">{{ _("Chi ti ha pagato più ISK: vendite sul mercato, contratti, donazioni.") }}</p>
+    {{ ranking(ins.clients, 'income', ins.income, '#00a888') }}
+  </section>
+  <section class="panel">
+    <h2>{{ _("Principali fornitori") }}</h2>
+    <p class="muted small">{{ _("A chi hai pagato più ISK: acquisti sul mercato, contratti, donazioni.") }}</p>
+    {{ ranking(ins.suppliers, 'expenses', ins.expenses, '#e76624') }}
+  </section>
+</div>
+
+<section class="panel">
+  <h2>{{ _("Volume totale per controparte") }}</h2>
+  <div class="table-scroll"><table>
+    <tr><th></th><th>{{ _("Persona") if by == 'person' else _("Corporazione") }}</th><th class="num">{{ _("Da loro") }}</th><th class="num">{{ _("A loro") }}</th><th class="num">{{ _("Netto") }}</th><th class="num">{{ _("Volume") }}</th><th class="num">{{ _("Voci") }}</th><th>{{ _("Attività") }}</th></tr>
+    {% for r in ins.by_volume %}
+    <tr>{{ who(r) }}
+      <td class="num">{{ r.income|isk }}</td><td class="num">{{ r.expenses|isk }}</td>
+      <td class="num {{ 'pos' if r.income >= r.expenses else 'neg' }}">{{ (r.income - r.expenses)|isk }}</td>
+      <td class="num">{{ r.total|isk }}</td><td class="num muted">{{ r.n }}</td>
+      <td>{% for c in r.cats[:3] %}<span class="tag">{{ cat_label(c) }}</span> {% endfor %}</td></tr>
+    {% else %}<tr><td colspan="8" class="muted">{{ _("Nessun movimento con altri giocatori in questo periodo.") }}</td></tr>{% endfor %}
+  </table></div>
+  <p class="muted small">{{ _("Mercato dalle transazioni del wallet (quantità × prezzo, chi ha comprato o venduto), il resto dal journal (contratti, donazioni, altri pagamenti). Esclusi NPC (taglie, tasse, broker), escrow e depositi, e i movimenti tra i tuoi personaggi. La corporazione delle persone viene da ESI e si aggiorna ogni settimana; quelle appena comparse si vedono dal prossimo sync.") }}</p>
+</section>

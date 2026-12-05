@@ -139,6 +139,9 @@ class FakeClient(ESIClient):
         raise AssertionError(f"unexpected paginated GET {path}")
 
     def post(self, path, json_data=None, authenticated=True):
+        if path == "/characters/affiliation/":
+            assert all(i >= 90_000_000 for i in json_data)  # only real characters
+            return [{"character_id": i, "corporation_id": 98000001} for i in json_data]
         assert path == "/universe/names/"
         known = {34: ("Tritanium", "inventory_type"), 1230: ("Veldspar", "inventory_type"),
                  60003760: ("Jita IV - Moon 4 - Caldari Navy Assembly Plant", "station"),
@@ -349,3 +352,29 @@ def test_contracts_net_goes_negative(env):
     # Other activities still count income only.
     assert not queries.overview(db, MONTH, "Ratting")["net"]
     assert charts.NEGATIVE not in charts.bars([{"label": "1", "value": 5.0}])
+
+
+def test_insight_clients_and_suppliers(env):
+    db, syncer = env["db"], env["syncer"]
+    syncer.run_once()
+    assert db.scalar("SELECT corporation_id FROM affiliations WHERE character_id = 2112000001") \
+        == 98000001
+    with db.connect() as conn:  # a market purchase from the same person
+        conn.execute("INSERT INTO transactions(transaction_id, character_id, date, type_id, "
+                     "quantity, unit_price, client_id, is_buy) VALUES (90, ?, ?, 34, 10, 1e6, "
+                     "2112000001, 1)", (ALT, ts(2)))
+    ins = queries.insight(db, MONTH, "1", "person")
+    # market sale to 123 (from transactions, not counted twice with the journal),
+    # contract from Buyer Person; NPC bounties/taxes/fees and MAIN -> ALT left out
+    assert [(r["name"], r["income"]) for r in ins["clients"]] == [
+        ("#123", pytest.approx(100e6)), ("Buyer Person", pytest.approx(75e6))]
+    assert [(r["name"], r["expenses"]) for r in ins["suppliers"]] == [
+        ("Buyer Person", pytest.approx(10e6))]
+    bp = next(r for r in ins["clients"] if r["name"] == "Buyer Person")
+    assert bp["corporation_name"] == "Test Corp" and bp["cats"] == ["Contratti", "Mercato"]
+    assert ins["income"] == pytest.approx(175e6) and ins["count"] == 2
+
+    corp = queries.insight(db, MONTH, "12", "corp")
+    tc = next(r for r in corp["clients"] if r["name"] == "Test Corp")
+    assert tc["members"] == ["Buyer Person"] and tc["total"] == pytest.approx(85e6)
+    assert queries.insight(db, MONTH, "1", "person", character_id=ALT)["clients"] == []

@@ -248,3 +248,10 @@ body.loading, body.loading * { cursor: progress !important; }
 .skills-table tr.row-missing td { background: rgba(235, 98, 99, .05); }
 .sk-ok { color: var(--ok); }
 .sk-no { color: var(--err); font-weight: 600; }
+
+/* Finanze › Insight */
+.rank tr.sub-row td { border-top: 0; padding-top: 0; }
+.rank tr:not(.sub-row) td { border-bottom: 0; }
+.share { height: 4px; background: var(--surface-2); border-radius: 2px; margin-top: 4px; min-width: 80px; }
+.share span { display: block; height: 100%; border-radius: 2px; }
+.tile .v.small-v { font-size: 20px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

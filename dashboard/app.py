@@ -333,19 +333,25 @@ def create_app(
         char = _int(qp.get("char"))
         cat = qp.get("cat") if qp.get("cat") in CATEGORIES + ["Neutro"] else None
         page_no = max(1, _int(qp.get("page")) or 1)
+        view = "insight" if qp.get("view") == "insight" else "journal"
+        span = qp.get("span") if qp.get("span") in queries.INSIGHT_SPANS else "12"
+        by = "corp" if qp.get("by") == "corp" else "person"
 
         def build() -> dict:
+            common = {"months": queries.available_months(db), "chars": queries.characters(db)}
+            if view == "insight":
+                return {**common, "ins": queries.insight(db, ym, span, by, char)}
             rows, total = queries.journal_page(db, ym, char, cat, page_no)
             return {
-                "months": queries.available_months(db),
-                "chars": queries.characters(db),
+                **common,
                 "monthly": queries.monthly_series(db, 12, ym, char),
                 "cats": queries.category_table(db, ym, char),
                 "rows": rows, "total_rows": total,
             }
         data = await anyio.to_thread.run_sync(build)
         return render(request, "finance.html", ym=ym, char=char, cat=cat, page_no=page_no,
-                      per_page=100, **data)
+                      per_page=100, view=view, span=span, by=by,
+                      spans=queries.INSIGHT_SPANS, **data)
 
     @page
     async def market(request: Request) -> Response:

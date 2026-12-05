@@ -578,6 +578,16 @@ prices set by hand on a node are kept. All estimates read the SQLite view
 `est_prices`, rebuilt when the setting changes. Job install costs always use
 CCP's adjusted price, as the game does.
 
+**Insight (Finanze).** The *Insight* tab ranks the players and corporations
+you exchange the most ISK with: top clients (who paid you) and top suppliers
+(whom you paid), plus total volume per counterparty, over the selected month,
+3 or 12 months or all history, grouped by person or by corporation. Market
+trades come from wallet transactions (`client_id`), everything else from the
+journal party that isn't one of your characters; NPCs, escrow/deposits and
+transfers between your characters are left out. Counterparties' corporations
+come from ESI `POST /characters/affiliation/` (table `affiliations`, refreshed
+weekly).
+
 **Language.** Impostazioni also sets the interface language, Italian (default)
 or English, for every page and for messages built by the server. Each string
 has an entry in a dictionary file per language, `dashboard/locales/it.json`

@@ -3,16 +3,33 @@
 {% block title %}{{ _("Finanze") }} · EVE Dashboard{% endblock %}
 {% block content %}
 <div class="head">
-  <div><h1>{{ _("Finanze") }}</h1><div class="sub">Wallet journal · <b>{{ ym|month_label }}</b></div></div>
+  <div><h1>{{ _("Finanze") }}</h1><div class="sub">{% if view == 'insight' %}{{ _("Principali clienti e fornitori") }}{% else %}Wallet journal{% endif %} · <b>{{ ym|month_label }}</b></div></div>
   <form class="filters" method="get">
     {{ month_select(months, ym) }}
     {{ char_select(chars, char) }}
+    {% if view == 'insight' %}
+    <input type="hidden" name="view" value="insight">
+    <select name="span" aria-label="{{ _('Periodo') }}">
+      {% for k, label in spans.items() %}<option value="{{ k }}" {{ 'selected' if k == span }}>{{ _(label) }}</option>{% endfor %}
+    </select>
+    <select name="by" aria-label="{{ _('Raggruppa') }}">
+      <option value="person" {{ 'selected' if by == 'person' }}>{{ _("Per persona") }}</option>
+      <option value="corp" {{ 'selected' if by == 'corp' }}>{{ _("Per corporazione") }}</option>
+    </select>
+    {% else %}
     <select name="cat" aria-label="{{ _('Categoria') }}">
       <option value="">{{ _("Tutte le categorie") }}</option>
       {% for c in CATEGORIES + ['Neutro'] %}<option value="{{ c }}" {{ 'selected' if c == cat }}>{{ cat_label(c) }}</option>{% endfor %}
     </select>
+    {% endif %}
   </form>
 </div>
+{% set q = 'month=' ~ ym ~ ('&char=' ~ char if char else '') %}
+<nav class="tabs subtabs">
+  <a href="/finanze?{{ q }}" class="{{ 'on' if view != 'insight' }}">{{ _("Movimenti") }}</a>
+  <a href="/finanze?{{ q }}&view=insight" class="{{ 'on' if view == 'insight' }}">{{ _("Insight") }}</a>
+</nav>
+{% if view == 'insight' %}{% include "_finance_insight.html" %}{% else %}
 
 <section class="panel">
   <h2>{{ _("Entrate e uscite · 12 mesi") }}</h2>
@@ -63,4 +80,5 @@
   </div>
   {% endif %}
 </section>
+{% endif %}
 {% endblock %}
