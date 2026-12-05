@@ -48,6 +48,13 @@ def start(db: Database, project_id: int, start_date: str, estimate: float) -> No
                      (f"{start_date}T00:00:00Z", estimate, project_id))
 
 
+def set_start(db: Database, project_id: int, start_date: str) -> None:
+    """Move the start date; jobs and purchases from then on become eligible."""
+    with db.connect() as conn:
+        conn.execute("UPDATE projects SET started_at = ? WHERE id = ? AND started_at IS NOT NULL",
+                     (f"{start_date}T00:00:00Z", project_id))
+
+
 def close(db: Database, project_id: int, when: Optional[str] = None) -> None:
     with db.connect() as conn:
         conn.execute("UPDATE projects SET closed_at = ? WHERE id = ?",
@@ -121,12 +128,16 @@ def remove_entry(db: Database, project_id: int, entry_id: int) -> None:
 
 def move_entry(db: Database, project_id: int, entry_id: int, to_project: int) -> bool:
     """Move an entry to another project; a job moved away is not linked back by itself."""
-    row = db.one("SELECT source, ref_id FROM project_costs WHERE id = ? AND project_id = ?",
+    row = db.one("SELECT source, ref_id, date FROM project_costs WHERE id = ? AND project_id = ?",
                  (entry_id, project_id))
-    if row is None or to_project == project_id or not db.scalar(
-            "SELECT 1 FROM projects WHERE id = ?", (to_project,)):
+    target = db.one("SELECT started_at FROM projects WHERE id = ?", (to_project,))
+    if row is None or target is None or to_project == project_id:
         return False
     with db.connect() as conn:
+        if target["started_at"] is None:  # not tracked yet: tracking starts with this entry
+            since = (row["date"] or now_iso())[:10]
+            conn.execute("UPDATE projects SET started_at = ? WHERE id = ?",
+                         (f"{since}T00:00:00Z", to_project))
         conn.execute("UPDATE project_costs SET project_id = ?, auto = 0 WHERE id = ?",
                      (to_project, entry_id))
         if row["ref_id"]:
@@ -138,10 +149,11 @@ def move_entry(db: Database, project_id: int, entry_id: int, to_project: int) ->
 
 
 def move_targets(db: Database, project_id: int) -> list[dict]:
-    """Other projects being tracked, where an entry can be moved."""
+    """Every other project: tracked and running first, then not tracked, then closed."""
     return [dict(r) for r in db.query(
-        """SELECT id, name, closed_at FROM projects WHERE id != ? AND started_at IS NOT NULL
-           ORDER BY closed_at IS NOT NULL, name COLLATE NOCASE""", (project_id,))]
+        """SELECT id, name, started_at, closed_at FROM projects WHERE id != ?
+           ORDER BY closed_at IS NOT NULL, started_at IS NULL, name COLLATE NOCASE""",
+        (project_id,))]
 
 
 def dismiss(db: Database, project_id: int, source: str, ref_id: int) -> None:

@@ -13,7 +13,7 @@
 {% else %}
 {% set c = costs %}
 <div class="costs-bar">
-  <span>{{ _('Monitorato dal {date}', date=project.started_at[:10]) }}</span>
+  <form method="post" action="{{ url }}" class="inline"><label>{{ _('Monitorato dal') }} <input type="date" name="date" value="{{ project.started_at[:10] }}" max="{{ today }}" data-autosubmit title="{{ _('Cambia la data: job e acquisti da quel giorno in poi vengono considerati') }}"></label><input type="hidden" name="action" value="start_date"></form>
   {% if project.closed_at %}<span class="status-pill ok">{{ _('concluso il {date}', date=project.closed_at[:10]) }}</span>
   <form method="post" action="{{ url }}"><button class="ghost" name="action" value="reopen" title="{{ _('Torna a collegare job e acquisti nuovi; non si chiude più da solo') }}">{{ _('Riapri') }}</button></form>
   {% else %}<span class="muted small">{{ _('si conclude da solo quando gli oggetti principali risultano consegnati') }}</span>
@@ -90,10 +90,10 @@
       <td>{% if e.type_id %}{{ e.type_name or (sde.type_name(e.type_id) if sde else '#' ~ e.type_id) }}{% endif %}{% if e.note %} <span class="muted small">{{ e.note }}</span>{% endif %}{% if e.source == 'job' %} <span class="muted small">job {{ e.ref_id }}</span>{% endif %}</td>
       <td class="num">{{ '{:,}'.format(e.quantity) if e.quantity else '' }}{{ ' run' if e.source == 'job' and e.quantity }}</td>
       <td class="num">{{ e.amount|isk }}</td>
-      <td class="num"><div class="entry-actions">{% if c.move_targets %}<form method="post" action="{{ url }}"><input type="hidden" name="entry" value="{{ e.id }}"><input type="hidden" name="action" value="move">
-          <select name="to" class="move-to" aria-label="{{ _('Sposta in un altro progetto') }}" title="{{ _('Sposta questa voce in un altro progetto monitorato') }}" data-autosubmit>
+      <td class="num"><div class="entry-actions">{% if not c.move_targets %}<select disabled title="{{ _('Non ci sono altri progetti: creane uno in Progetti per poterci spostare le voci') }}"><option>{{ _('Sposta in…') }}</option></select>{% else %}<form method="post" action="{{ url }}"><input type="hidden" name="entry" value="{{ e.id }}"><input type="hidden" name="action" value="move">
+          <select name="to" class="move-to" aria-label="{{ _('Sposta in un altro progetto') }}" title="{{ _('Sposta questa voce in un altro progetto') }}" data-autosubmit>
             <option value="">{{ _('Sposta in…') }}</option>
-            {% for p in c.move_targets %}<option value="{{ p.id }}">{{ p.name }}{{ ' (' ~ _('concluso') ~ ')' if p.closed_at }}</option>{% endfor %}
+            {% for p in c.move_targets %}<option value="{{ p.id }}">{{ p.name }}{{ ' (' ~ _('concluso') ~ ')' if p.closed_at else ' (' ~ _('non monitorato: parte da questa voce') ~ ')' if not p.started_at }}</option>{% endfor %}
           </select></form>{% endif %}
         <form method="post" action="{{ url }}"><input type="hidden" name="entry" value="{{ e.id }}"><button class="ghost small" name="action" value="remove" title="{{ _('Togli dal progetto (un job tolto non viene più collegato da solo)') }}">{{ _('Togli') }}</button></form></div></td>
     </tr>
@@ -110,6 +110,7 @@
     <input type="date" name="date" value="{{ today }}" aria-label="{{ _('Data') }}">
     <button name="action" value="manual">{{ _('Aggiungi') }}</button>
   </form>
+  <p class="muted small">{{ _('Con "Sposta in…" su una riga del registro porti la voce in un altro progetto; se quel progetto non è ancora monitorato, il monitoraggio parte dalla data della voce.') }}</p>
   <p class="muted small">{{ _('Per materiale preso dal magazzino indica oggetto e quantità: conta come quantità coperta. Il valore lo scrivi tu (costo medio di acquisto, in automatico con la fase successiva).') }}</p>
 </section>
 {% endif %}
