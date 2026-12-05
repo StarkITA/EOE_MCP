@@ -343,7 +343,8 @@ def create_app(
                 "ov": queries.overview(db, period, category),
                 "months": queries.available_months(db),
                 "wealth": queries.wealth_now(db),
-                "wealth_series": queries.wealth_series(db, 90),
+                "wealth_series": queries.wealth_series(db, period=period),
+                "wealth_from": queries.bounds(period)[0][:10],
                 "period_label": label,
             }
         data = await anyio.to_thread.run_sync(build)
@@ -712,8 +713,16 @@ def create_app(
                 with db.connect() as conn:
                     conn.execute("DELETE FROM project_nodes WHERE project_id = ? AND type_id = ?",
                                  (pid, tid))
+            elif action == "clear_price":
+                ind.set_node(db, pid, tid, price=None)
             else:
-                fields: dict = {"price": num("price", 0, 1e15)}
+                fields: dict = {}
+                if "price" in f:  # empty = market price again; unreadable = unchanged
+                    try:
+                        p = ind.parse_isk(f.get("price") or "")
+                        fields["price"] = None if p is None else min(p, 1e15)
+                    except ValueError:
+                        pass
                 if "me" in f:
                     me, te = num("me", 0, 10), num("te", 0, 20)
                     batch = num("batch", 0, 1_000_000)

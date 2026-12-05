@@ -68,10 +68,11 @@ def bounds(period) -> tuple[str, str]:
 
 
 def data_bounds(db: Database) -> tuple[str, str]:
-    """From the first day with data (journal or mining) to tomorrow: "Tutto"."""
+    """From the first day with data (journal, mining or net worth) to tomorrow: "Tutto"."""
     first = db.scalar(f"""SELECT MIN(d) FROM (
         SELECT MIN(date) AS d FROM journal WHERE character_id IN {OWN}
-        UNION ALL SELECT MIN(date) FROM mining WHERE character_id IN {OWN})""")
+        UNION ALL SELECT MIN(date) FROM mining WHERE character_id IN {OWN}
+        UNION ALL SELECT MIN(date) FROM snapshots WHERE character_id IN {OWN})""")
     tomorrow = (datetime.now(timezone.utc).date() + timedelta(days=1)).isoformat()
     return (str(first)[:10] if first else current_month() + "-01"), tomorrow
 
@@ -383,9 +384,16 @@ def wealth_now(db: Database) -> dict[int, dict]:
     return out
 
 
-def wealth_series(db: Database, days: int = 90) -> list[dict]:
-    """Daily totals (wallet, assets) over all characters, last known value carried forward."""
-    since = (datetime.now(timezone.utc).date() - timedelta(days=days)).isoformat()
+def wealth_series(db: Database, days: int = 90, period: Optional[Period] = None) -> list[dict]:
+    """Daily totals (wallet, assets) over all characters, last known value carried forward.
+    With a period (month or (start, end) with end excluded) only its days, up to today;
+    otherwise the last `days` days."""
+    if period is not None:
+        since, until = bounds(period)
+        since, until = since[:10], until[:10]
+    else:
+        since = (datetime.now(timezone.utc).date() - timedelta(days=days)).isoformat()
+        until = "9999-12-31"
     rows = db.query(f"SELECT * FROM snapshots WHERE character_id IN {OWN} ORDER BY date")
     if not rows:
         return []
@@ -404,6 +412,8 @@ def wealth_series(db: Database, days: int = 90) -> list[dict]:
                 last_wallet[r["character_id"]] = r["wallet"]
             if r["assets_value"] is not None:
                 last_assets[r["character_id"]] = r["assets_value"]
+        if key >= until:
+            break
         if key >= since:
             w, a = sum(last_wallet.values()), sum(last_assets.values())
             out.append({"date": key, "wallet": w, "assets": a, "total": w + a})

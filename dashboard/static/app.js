@@ -41,7 +41,9 @@
     // Inputs saved as soon as they change (e.g. project quantities).
     root.querySelectorAll("input[data-autosubmit]").forEach((input) =>
       input.addEventListener("change", () => {
-        if (input.value && input.checkValidity()) input.form.requestSubmit();
+        // data-autosubmit="empty": an emptied field is saved too (e.g. back to market price)
+        if ((input.value || input.dataset.autosubmit === "empty") && input.checkValidity())
+          input.form.requestSubmit();
       }));
     // Autocomplete from a JSON endpoint into the input's datalist.
     root.querySelectorAll("input[data-suggest]").forEach((input) => {

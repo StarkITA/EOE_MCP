@@ -511,12 +511,28 @@ def test_overview_date_range_and_all(env):
     # an empty range is not an error
     assert queries.overview(db, ("2001-01-01", "2001-01-10"))["total"].total == 0
 
+    # net worth follows the period, last known value carried forward
+    old = (NOW.date() - timedelta(days=200)).isoformat()
+    with db.connect() as conn:
+        conn.execute("INSERT OR REPLACE INTO snapshots(character_id, date, wallet, assets_value) "
+                     "VALUES (?, ?, 5e8, 0)", (MAIN, old))
+    series = queries.wealth_series(db, period=(old, tomorrow))
+    assert series[0]["date"] == old and series[-1]["date"] == NOW.date().isoformat()
+    assert len(series) == 201
+    mid = (NOW.date() - timedelta(days=150)).isoformat()
+    window = queries.wealth_series(db, period=(mid, (NOW.date() - timedelta(days=140)).isoformat()))
+    assert [p["date"] for p in window][0] == mid and len(window) == 10
+    assert window[0]["wallet"] == pytest.approx(5e8)
+    assert queries.wealth_series(db, period=("2001-01-01", "2001-02-01")) == []
+    assert len(queries.wealth_series(db, 90)) == 91
+
 
 def test_overview_period_selector(web):
     client, exchanged = web
     sso(client, exchanged, make_token(MAIN, "Main Pilot"))
     page = client.get("/?period=all").text
-    assert "217.00 M ISK" in page and "Tutto" in page
+    assert "217.00 M ISK" in page and "Tutto" in page and "Patrimonio · Tutto" in page
+    assert "Nessun dato del patrimonio" in client.get("/?period=range&from=2001-01-01&to=2001-01-31").text
     d0, d1 = queries.month_bounds(MONTH)
     page = client.get(f"/?period=range&from={d0}&to={d0}").text  # a single day
     assert 'name="from"' in page and f'value="{d0}"' in page

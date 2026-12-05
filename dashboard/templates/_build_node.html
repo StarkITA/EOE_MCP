@@ -41,7 +41,7 @@
       <div class="muted small">{% set b = j.result.batches %}{% if j.source == 'bpc' %}{{ _("{n} BPC da {r} run", n=b|length, r=j.bpc_runs) }}{% if b|length > 1 %} ({{ b|join(' + ') }}){% endif %} · {{ j.result.time }}{{ _(' a job, in parallelo') if b|length > 1 }}{% else %}{% if b|length > 1 %}{{ _("{n} job in sequenza ({b} run)", n=b|length, b=b|join(' + ')) }}{% else %}{{ j.runs }} run{% endif %} · {{ _("max {n} run/job (30 giorni)", n='{:,}'.format(j.result.batch)) }} · {{ j.result.time }}{{ _(' in totale') if b|length > 1 }}{% endif %} · <span class="has-tip" data-tip="{{ j.facility_reason }}" tabindex="0">{{ j.facility_name or _('stazione NPC') }}{{ ' (auto)' if not n.facility_choice }}</span> · {{ j.me_source }}</div>
       {% elif n.buildable or not n.is_root %}
       <form method="post" action="/industria/progetti/{{ project.id }}/nodi/{{ n.type_id }}" class="bnode-form">
-        <label>{{ _("Prezzo unitario") }}<input type="text" name="price" value="{{ '%.2f'|format(n.price_override) if n.price_override is not none else '' }}" placeholder="{{ '%.2f'|format(n.price) }}"></label>
+        <label title="{{ _('Prezzo unitario a mano, salvato appena esci dal campo (anche 2,5m o 800k). Vuoto = prezzo di mercato.') }}">{{ _("Prezzo unitario manuale") }}<input type="text" name="price" inputmode="decimal" data-autosubmit="empty" value="{{ '%.2f'|format(n.price_override) if n.price_override is not none else '' }}" placeholder="{{ _('mercato: {p}', p=n.market_price|isk) }}"></label>
         <button type="submit" class="ghost">{{ _("Salva") }}</button>
       </form>
       {% endif %}

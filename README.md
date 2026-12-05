@@ -473,8 +473,8 @@ two processes (file lock on `tokens.json`).
 
 **Pages** (UI in Italian): Panoramica (income for a month, a date range or
 everything ("Tutto"), ISK/hour, ISK/day, best activity, donuts by source and by
-character, income per day, or per month for ranges over three months, wealth
-over 90 days; tabs per activity), Finanze (12-month income vs expenses, per-category
+character, income per day, or per month for ranges over three months, net worth
+over the same period; tabs per activity), Finanze (12-month income vs expenses, per-category
 table, paginated wallet journal with filters), Mercato (sales, buys, fees, top
 items, open orders, recent transactions), Contratti (ISK per contract: type,
 counterparty, items given/asked, linked journal entries), Asset (value by character and by
@@ -490,7 +490,9 @@ characters, sync status, missing scopes, add/unlink, sync now).
   becomes several jobs in a row on the same original. With a *BPC* you set the
   runs per copy (capped at the blueprint's maximum runs; default the runs of
   your best owned copy) and pay the BPC ISK/run; copies run in parallel.
-  Materials are rounded per job, so the bill of materials follows the split, any node a unit price override.
+  Materials are rounded per job, so the bill of materials follows the split, any node a unit price override. Bought items take a
+  hand-set unit price right in the tree or in the shopping list (saved when the
+  field is left; "1.234,5", "2,5m", "800k" work; empty = market price again).
   Components can be collapsed ("Comprimi tutto" / "Espandi tutto"; the
   browser remembers it). The facility is
   the node's choice, else the project's, else the saved facility that makes

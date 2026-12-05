@@ -385,6 +385,32 @@ def node_options(db: Database, project_id: int) -> dict[int, dict]:
         "SELECT * FROM project_nodes WHERE project_id = ?", (project_id,))}
 
 
+_SUFFIX = {"k": 1e3, "m": 1e6, "b": 1e9}
+
+
+def parse_isk(raw: str) -> Optional[float]:
+    """An ISK amount typed by hand: "1234.5", "1.234,5", "1,234.5", "12 000",
+    "2.5m", "800k". Empty -> None (no value); raises ValueError when unreadable."""
+    s = (raw or "").strip().lower().replace(" ", "").replace(" ", "").replace("'", "")
+    s = s.removesuffix("isk")
+    if not s:
+        return None
+    mult = 1.0
+    if s[-1] in _SUFFIX:
+        mult, s = _SUFFIX[s[-1]], s[:-1]
+    if "," in s and "." in s:  # the last separator is the decimal one
+        dec = "," if s.rfind(",") > s.rfind(".") else "."
+        s = s.replace("." if dec == "," else ",", "").replace(dec, ".")
+    elif s.count(",") > 1 or s.count(".") > 1:  # only thousands separators
+        s = s.replace(",", "").replace(".", "")
+    else:  # one separator: decimal (Italian comma or dot)
+        s = s.replace(",", ".")
+    value = float(s) * mult
+    if not math.isfinite(value) or value < 0:
+        raise ValueError(raw)
+    return value
+
+
 def set_node(db: Database, project_id: int, type_id: int, **fields: Any) -> None:
     allowed = {"build", "me", "te", "facility", "bpc_isk_run", "price", "batch_runs",
                "source"}
@@ -497,6 +523,10 @@ def build_plan(db: Database, sde: SDE, project: dict, facilities: dict[str, Faci
         p = opts.get(type_id, {}).get("price")
         if p is not None:
             return float(p)
+        return market_price(type_id)
+
+    def market_price(type_id: int) -> float:
+        """The price without the hand-set one."""
         if type_id in components:
             return components[type_id]
         return market.get(type_id, 0.0)
@@ -661,7 +691,8 @@ def build_plan(db: Database, sde: SDE, project: dict, facilities: dict[str, Faci
     built = set(jobs)
     raw = sorted(
         ({"type_id": t, "name": sde.type_name(t), "quantity": q, "unit_price": price(t),
-          "value": q * price(t), "override": opts.get(t, {}).get("price") is not None}
+          "value": q * price(t), "override": opts.get(t, {}).get("price") is not None,
+          "market_price": market_price(t)}
          for t, q in demand.items() if t not in built),
         key=lambda r: -r["value"])
 
@@ -701,6 +732,7 @@ def build_plan(db: Database, sde: SDE, project: dict, facilities: dict[str, Faci
              "level": level, "is_root": level == 0, "buildable": bp is not None,
              "building": job is not None, "job": job, "choice": o.get("build"),
              "price": price(type_id), "price_override": o.get("price"),
+             "market_price": market_price(type_id),
              "bpc_isk_run": o.get("bpc_isk_run"), "batch_runs": o.get("batch_runs"), "facility_choice": o.get("facility") or "",
              "activity": bp["activity"] if bp else None, "children": []}
         if job is None:
