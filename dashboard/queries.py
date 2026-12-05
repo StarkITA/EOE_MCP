@@ -59,6 +59,23 @@ def shift_month(ym: str, delta: int) -> str:
     return f"{idx // 12:04d}-{idx % 12 + 1:02d}"
 
 
+Period = "str | tuple[str, str]"  # a month "YYYY-MM" or (start, end) ISO dates, end excluded
+
+
+def bounds(period) -> tuple[str, str]:
+    """[start, end) of a month "YYYY-MM" or of a (start, end) pair."""
+    return tuple(period) if isinstance(period, (tuple, list)) else month_bounds(period)
+
+
+def data_bounds(db: Database) -> tuple[str, str]:
+    """From the first day with data (journal or mining) to tomorrow: "Tutto"."""
+    first = db.scalar(f"""SELECT MIN(d) FROM (
+        SELECT MIN(date) AS d FROM journal WHERE character_id IN {OWN}
+        UNION ALL SELECT MIN(date) FROM mining WHERE character_id IN {OWN})""")
+    tomorrow = (datetime.now(timezone.utc).date() + timedelta(days=1)).isoformat()
+    return (str(first)[:10] if first else current_month() + "-01"), tomorrow
+
+
 def valid_month(value: Optional[str]) -> str:
     try:
         if value:
@@ -130,10 +147,10 @@ def characters(db: Database) -> list[dict]:
     return [dict(r) for r in rows]
 
 
-def income_rows(db: Database, ym: str, category: Optional[str] = None,
+def income_rows(db: Database, ym, category: Optional[str] = None,
                 character_id: Optional[int] = None) -> list[dict]:
-    """Every income entry of the month: journal (+) and valued mining."""
-    start, end = month_bounds(ym)
+    """Every income entry of the month (or period): journal (+) and valued mining."""
+    start, end = bounds(ym)
     sql = f"""
         SELECT j.character_id, j.category, j.date, j.amount, 1 AS timed
         FROM journal j
@@ -151,9 +168,9 @@ def income_rows(db: Database, ym: str, category: Optional[str] = None,
     return rows
 
 
-def expense_total(db: Database, ym: str, category: Optional[str] = None,
+def expense_total(db: Database, ym, category: Optional[str] = None,
                   character_id: Optional[int] = None) -> float:
-    start, end = month_bounds(ym)
+    start, end = bounds(ym)
     sql = (f"SELECT SUM(-j.amount) FROM journal j WHERE j.date >= ? AND j.date < ? "
            f"AND j.amount < 0 AND {COUNTED}")
     params: list = [start, end]
@@ -166,9 +183,9 @@ def expense_total(db: Database, ym: str, category: Optional[str] = None,
     return float(db.scalar(sql, tuple(params), default=0.0))
 
 
-def expense_rows(db: Database, ym: str, category: Optional[str] = None) -> list[dict]:
-    """Every counted expense entry of the month (amount positive)."""
-    start, end = month_bounds(ym)
+def expense_rows(db: Database, ym, category: Optional[str] = None) -> list[dict]:
+    """Every counted expense entry of the month or period (amount positive)."""
+    start, end = bounds(ym)
     sql = (f"SELECT j.character_id, j.category, j.date, -j.amount AS amount FROM journal j "
            f"WHERE j.date >= ? AND j.date < ? AND j.amount < 0 AND {COUNTED}")
     params: list = [start, end]
@@ -187,9 +204,10 @@ def activity_stats(rows: list[dict]) -> ActivityStats:
     return s
 
 
-def overview(db: Database, ym: str, category: Optional[str] = None,
+def overview(db: Database, ym, category: Optional[str] = None,
              net: Optional[bool] = None) -> dict:
-    """Month view. With net (default for Contratti, where buying is as common
+    """Month view, or any period ((start, end) ISO dates). Periods longer than
+    three months chart one bar per month instead of per day. With net (default for Contratti, where buying is as common
     as selling) the daily chart and the per-character figures are income minus
     expenses, so they can go below zero."""
     from dashboard.categories import color_for
@@ -234,29 +252,49 @@ def overview(db: Database, ym: str, category: Optional[str] = None,
 
     with_hours = [s for s in stats.values() if s.per_hour]
     with_days = [s for s in stats.values() if s.per_day]
-    start, end = month_bounds(ym)
+    start, end = bounds(ym)
     d0, d1 = date.fromisoformat(start), date.fromisoformat(end)
     today = datetime.now(timezone.utc).date()
-    days = []
-    d = d0
-    while d < d1 and d <= today:
-        key = d.isoformat()
-        parts = by_day[key]
+    last = min(d1 - timedelta(days=1), today)
+    monthly = (d1 - d0).days > 93
+    one_month = (d0.year, d0.month) == (last.year, last.month)
+
+    def tip_for(title: str, parts: dict, spent: float) -> tuple[float, str]:
         total_day = sum(parts.values())
-        tip = f"{d.day} {month_name(d.month)}: {isk(total_day)} ISK"
+        if net:
+            return total_day - spent, "\n".join([
+                t("{when}: netto {net} ISK", when=title, net=isk(total_day - spent)),
+                t("Entrate: {isk}", isk=isk(total_day)), t("Uscite: {isk}", isk=isk(spent))])
+        tip = f"{title}: {isk(total_day)} ISK"
         for c in CATEGORIES:
             if parts.get(c):
                 tip += f"\n{t(c)}: {isk(parts[c])}"
-        if net:
-            spent = out_by_day.get(key, 0.0)
-            tip = "\n".join([
-                t("{day} {month}: netto {net} ISK", day=d.day, month=month_name(d.month),
-                  net=isk(total_day - spent)),
-                t("Entrate: {isk}", isk=isk(total_day)), t("Uscite: {isk}", isk=isk(spent))])
-            total_day -= spent
-        days.append({"date": key, "label": str(d.day), "total": total_day,
-                     "parts": dict(parts), "tip": tip})
-        d += timedelta(days=1)
+        return total_day, tip
+
+    days = []
+    if monthly:
+        by_month: dict[str, dict[str, float]] = defaultdict(lambda: defaultdict(float))
+        out_by_month: dict[str, float] = defaultdict(float)
+        for key, parts in by_day.items():
+            for c, v in parts.items():
+                by_month[key[:7]][c] += v
+        for key, v in out_by_day.items():
+            out_by_month[key[:7]] += v
+        ym_i, ym_last = d0.strftime("%Y-%m"), last.strftime("%Y-%m")
+        while ym_i <= ym_last:
+            value, tip = tip_for(month_label(ym_i), by_month[ym_i], out_by_month.get(ym_i, 0.0))
+            days.append({"date": ym_i, "label": month_label(ym_i)[:3] + " " + ym_i[2:4],
+                         "total": value, "parts": dict(by_month[ym_i]), "tip": tip})
+            ym_i = shift_month(ym_i, 1)
+    else:
+        d = d0
+        while d <= last:
+            key = d.isoformat()
+            value, tip = tip_for(f"{d.day} {month_name(d.month)}", by_day[key],
+                                 out_by_day.get(key, 0.0))
+            days.append({"date": key, "label": str(d.day) if one_month else f"{d.day}/{d.month}",
+                         "total": value, "parts": dict(by_day[key]), "tip": tip})
+            d += timedelta(days=1)
 
     return {
         "total": total,
@@ -270,6 +308,7 @@ def overview(db: Database, ym: str, category: Optional[str] = None,
         "days": days,
         "char_colors": color_by_char,
         "net": net,
+        "bucket": "month" if monthly else "day",
     }
 
 

@@ -8,11 +8,22 @@
 <div class="head">
   <div>
     <h1>{{ _("Panoramica") }}</h1>
-    <div class="sub">{{ _("Entrate di tutti i personaggi") }} · <b>{{ ym|month_label }}</b></div>
+    <div class="sub">{{ _("Entrate di tutti i personaggi") }} · <b>{{ period_label }}</b></div>
   </div>
   <form class="filters" method="get">
     <input type="hidden" name="tab" value="{{ tab }}">
-    {{ month_select(months, ym) }}
+    <select name="period" aria-label="{{ _('Periodo') }}">
+      <option value="month" {{ 'selected' if period == 'month' }}>{{ _("Mese") }}</option>
+      <option value="range" {{ 'selected' if period == 'range' }}>{{ _("Intervallo di date") }}</option>
+      <option value="all" {{ 'selected' if period == 'all' }}>{{ _("Tutto") }}</option>
+    </select>
+    {% if period == 'range' %}
+    <input type="hidden" name="month" value="{{ ym }}">
+    <input type="date" name="from" value="{{ date_from }}" aria-label="{{ _('Dal') }}" required>
+    <input type="date" name="to" value="{{ date_to }}" aria-label="{{ _('Al') }}" required>
+    <button type="submit">{{ _("Applica") }}</button>
+    {% elif period == 'month' %}{{ month_select(months, ym) }}
+    {% else %}<input type="hidden" name="month" value="{{ ym }}">{% endif %}
   </form>
 </div>
 
@@ -23,7 +34,7 @@
 </div>
 
 <nav class="tabs">
-  {% for tb in tabs %}<a href="?month={{ ym }}&tab={{ tb }}" class="{{ 'on' if tb == tab }}">{{ cat_label(tb) }}</a>{% endfor %}
+  {% for tb in tabs %}<a href="?{{ period_query }}&tab={{ tb }}" class="{{ 'on' if tb == tab }}">{{ cat_label(tb) }}</a>{% endfor %}
 </nav>
 
 {% include "_activity.html" %}

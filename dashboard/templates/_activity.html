@@ -1,10 +1,12 @@
-{# Activity panel: expects ov, tab, ym, path #}
+{# Activity panel: expects ov, tab, ym, path; period_label for a period other than a month #}
 {% set t = ov.total %}
+{% set when = period_label if period_label is defined and period is defined and period != 'month' else ym|month_label %}
+{% set is_month = not (period is defined and period != 'month') %}
 <section class="panel">
   <div class="panel-head">
     <div><h2>{{ _('Tutte le attività') if tab == 'Tutto' else cat_label(tab) }}</h2>
-      <div class="muted">{% if tab == 'Contratti' and path != '/contratti' %}<a href="/contratti?month={{ ym }}">{{ _("Dettaglio per contratto") }} ›</a> · {% endif %}{% if ov.net %}{{ _("Netto del mese") }} · {{ _("entrate") }} {{ t.total|isk }} ISK{% else %}{{ _("Entrate del mese") }}{% endif %} · {{ ym|month_label }} · {{ _("uscite") }} {{ ov.expenses|isk }} ISK · {{ _("netto") }} {% set netto = t.total - ov.expenses %}<span class="{{ 'neg' if netto < 0 else '' }}">{{ netto|isk }} ISK</span></div></div>
-    {% if ov.net %}<div class="hero{{ ' neg' if (t.total - ov.expenses) < 0 else '' }}" title="{{ _('Netto del mese') }}">{{ (t.total - ov.expenses)|isk }} ISK</div>
+      <div class="muted">{% if tab == 'Contratti' and path != '/contratti' %}<a href="/contratti?month={{ ym }}">{{ _("Dettaglio per contratto") }} ›</a> · {% endif %}{% if ov.net %}{{ _("Netto del mese") if is_month else _("Netto del periodo") }} · {{ _("entrate") }} {{ t.total|isk }} ISK{% else %}{{ _("Entrate del mese") if is_month else _("Entrate del periodo") }}{% endif %} · {{ when }} · {{ _("uscite") }} {{ ov.expenses|isk }} ISK · {{ _("netto") }} {% set netto = t.total - ov.expenses %}<span class="{{ 'neg' if netto < 0 else '' }}">{{ netto|isk }} ISK</span></div></div>
+    {% if ov.net %}<div class="hero{{ ' neg' if (t.total - ov.expenses) < 0 else '' }}" title="{{ _('Netto del mese') if is_month else _('Netto del periodo') }}">{{ (t.total - ov.expenses)|isk }} ISK</div>
     {% else %}<div class="hero">{{ t.total|isk }} ISK</div>{% endif %}
   </div>
 
@@ -38,7 +40,7 @@
       <h2>{{ _("Dettaglio per personaggio") }}</h2>
       <table>
         <tr><th>{{ _("Personaggio") }}</th><th class="num">{{ _('Netto') if ov.net else _('Entrate') }}</th></tr>
-        {% for s in ov.by_character_all %}<tr><td><span class="sw" style="background:{{ s.color }}"></span> {{ s.label }}</td><td class="num{{ ' neg' if s.value < 0 else '' }}">{{ s.value|isk }} ISK</td></tr>{% else %}<tr><td colspan="2" class="muted">{{ _("Nessuna entrata in questo mese.") }}</td></tr>{% endfor %}
+        {% for s in ov.by_character_all %}<tr><td><span class="sw" style="background:{{ s.color }}"></span> {{ s.label }}</td><td class="num{{ ' neg' if s.value < 0 else '' }}">{{ s.value|isk }} ISK</td></tr>{% else %}<tr><td colspan="2" class="muted">{{ _("Nessuna entrata in questo mese.") if is_month else _("Nessuna entrata in questo periodo.") }}</td></tr>{% endfor %}
       </table>
     </div>
     {% endif %}
@@ -46,7 +48,9 @@
 </section>
 
 <section class="panel">
-  <h2>{{ _('Netto giornaliero (entrate − uscite)') if ov.net else _('Entrate giornaliere') }} · {{ ym|month_label }}</h2>
+  {% if ov.bucket == 'month' %}<h2>{{ _('Netto mensile (entrate − uscite)') if ov.net else _('Entrate mensili') }} · {{ when }}</h2>
+  {% else %}<h2>{{ _('Netto giornaliero (entrate − uscite)') if ov.net else _('Entrate giornaliere') }} · {{ when }}</h2>{% endif %}
   {% set color = '#338ced' if tab == 'Tutto' else color_for(tab) %}
-  {{ charts.bars(ov.days, color=color, label_key='label', value_key='total', label_every=2)|safe }}
+  {% set every = 1 if ov.bucket == 'month' and ov.days|length <= 18 else ((ov.days|length // 16) or 1) if ov.days|length > 31 else 2 %}
+  {{ charts.bars(ov.days, color=color, label_key='label', value_key='total', label_every=every)|safe }}
 </section>
