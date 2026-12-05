@@ -184,10 +184,13 @@ def test_project_buy_sell_switch(iweb, ienv, sde):
     assert trit_price() == (pytest.approx(5.0), pytest.approx(1000.0))   # split top 5
     client.post(f"/industria/progetti/{pid}/prezzi", data={"side": "sell"})
     assert ind.get_project(db, pid)["price_side"] == "sell"
-    # Materials at sell (top 5), finished product still at the settings price.
-    assert trit_price() == (pytest.approx(6.0), pytest.approx(1000.0))
+    # Materials and finished product at sell (top 5)...
+    assert trit_price() == (pytest.approx(6.0), pytest.approx(1200.0))
     client.post(f"/industria/progetti/{pid}/prezzi", data={"side": "buy"})
-    assert trit_price()[0] == pytest.approx(4.0)
+    assert trit_price() == (pytest.approx(4.0), pytest.approx(800.0))
+    # ...unless the price was set by hand.
+    ind.set_node(db, pid, 587, price=1500.0)
+    assert trit_price() == (pytest.approx(4.0), pytest.approx(1500.0))
     assert 'value="buy" class="on"' in client.get(f"/industria/progetti/{pid}").text
     client.post(f"/industria/progetti/{pid}/prezzi", data={"side": ""})
     assert ind.get_project(db, pid)["price_side"] is None
