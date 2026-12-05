@@ -728,4 +728,6 @@ def test_rift_upload_and_insight_detail(iweb, ienv, tmp_path):
     r = client.get("/finanze?month=2026-06&view=insight&span=1&by=person&cp=2112000005")
     assert "Dettaglio: Rift Buyer" in r.text and "4 × Tritanium" in r.text
     r = client.get("/finanze?month=2026-06&view=insight&span=1&by=person&cp=2112000006")
-    assert "contenuto non disponibile" not in r.text  # plain market sale, no contract
+    assert "contenuto non disponibile" not in r.text and "1 × Tritanium" in r.text
+    r = client.get("/finanze?month=2026-06&view=insight&span=1&by=person&cp=2112000008")
+    assert "transazione di mercato non disponibile" in r.text

@@ -401,17 +401,30 @@ def _rift_db(path, alt_unlinked=777):
           status INT NOT NULL, checkTimestamp BIGINT NOT NULL);
     """)
     ms = int(datetime(2026, 6, 10, 12, tzinfo=timezone.utc).timestamp() * 1000)
-    J = "INSERT INTO WalletJournalEntries VALUES (?, NULL, NULL, NULL, ?, ?, ?, NULL, ?, ?, ?, NULL, NULL, ?, ?, NULL, NULL)"
+    J = ("INSERT INTO WalletJournalEntries VALUES (?, NULL, ?, ?, ?, ?, ?, NULL, ?, ?, ?, "
+         "NULL, NULL, ?, ?, NULL, NULL)")
+    MT = "MarketTransaction"
     c.executemany(J, [
-        (40e6, ms, "sale", 9001, "market_transaction", 2112000005, MAIN, 0, MAIN),   # tx kept
-        (25e6, ms, "sale", 9002, "market_transaction", 2112000006, MAIN, 0, MAIN),   # tx lost
-        (-30e6, ms, "to alt", 9003, "player_donation", MAIN, alt_unlinked, 0, MAIN),  # transfer
-        (30e6, ms, "from main", 9004, "player_donation", MAIN, alt_unlinked, 0, alt_unlinked),
-        (5e6, ms, "corp", 9005, "corporation_account_withdrawal", 98000001, MAIN, 0, MAIN),
-        (1e6, ms, "corp wallet", 9006, "player_donation", 1, 2, 1, None),
+        # sales: tx 501 also names this entry in journalRefId, tx 502 only through context
+        (40e6, 501, MT, ms, "sale", 9001, "market_transaction", 2112000005, MAIN, 0, MAIN),
+        (25e6, 502, MT, ms, "sale", 9002, "market_transaction", 2112000006, MAIN, 0, MAIN),
+        # buy order filled: escrow entry (neutral) whose context is tx 503
+        (-6e6, 503, MT, ms, "escrow", 9007, "market_escrow", MAIN, None, 0, MAIN),
+        # sale whose transaction RIFT doesn't have: journal fallback
+        (10e6, 600, MT, ms, "sale", 9008, "market_transaction", 2112000008, MAIN, 0, MAIN),
+        (7e6, 999, "Contract", ms, "contract", 9009, "contract_price", 2112000009, MAIN, 0, MAIN),
+        (-30e6, None, None, ms, "to alt", 9003, "player_donation", MAIN, alt_unlinked, 0, MAIN),
+        (30e6, None, None, ms, "from main", 9004, "player_donation", MAIN, alt_unlinked, 0,
+         alt_unlinked),
+        (5e6, None, None, ms, "corp", 9005, "corporation_account_withdrawal", 98000001, MAIN, 0,
+         MAIN),
+        (1e6, None, None, ms, "corp wallet", 9006, "player_donation", 1, 2, 1, None),
     ])
-    c.execute("INSERT INTO WalletTransactions VALUES (2112000005, ?, 0, 1, 9001, 60003760, 4, 501, 34, 1e7)", (ms,))
-    c.execute("INSERT INTO WalletTransactions VALUES (2112000006, ?, 0, 1, 1234567, 60003760, 1, 502, 34, 2.5e7)", (ms,))
+    T = "INSERT INTO WalletTransactions VALUES (?, ?, ?, 1, ?, 60003760, ?, ?, 34, ?)"
+    c.executemany(T, [(2112000005, ms, 0, 9001, 4, 501, 1e7),
+                      (2112000006, ms, 0, 1234567, 1, 502, 2.5e7),
+                      (2112000007, ms, 1, 7777777, 2, 503, 3e6),
+                      (2112000010, ms, 1, 5555555, 1, 504, 1e6)])  # no journal: unassigned
     c.execute("INSERT INTO CharacterAffiliations VALUES (2112000005, 98000002, NULL, NULL, ?)", (ms,))
     c.executemany("INSERT INTO Characters2 VALUES (?, ?, 1, 0)",
                   [("Rift Buyer", 2112000005), ("Old Alt", alt_unlinked)])
@@ -431,19 +444,26 @@ def test_rift_import_and_transfers(env, tmp_path):
         z.write(tmp_path / "local.db", "RIFT/local.db")
         z.writestr("RIFT/settings.json", '{"secret": "never read"}')
     stats = rift_import.import_rift(db, tmp_path / "RIFT.zip")
-    assert stats["journal"] == 5 and stats["transactions"] == 1 and stats["unassigned"] == 1
+    assert stats["journal"] == 8 and stats["transactions"] == 3 and stats["unassigned"] == 1
+    assert db.scalar("SELECT context_id_type FROM journal WHERE id = 9009") == "contract_id"
     assert stats["not_linked"] == ["Old Alt"] and stats["characters"] == 2
     assert rift_import.import_rift(db, tmp_path / "local.db")["journal"] == 0  # no duplicates
 
     # the unlinked alt's rows wait in the database but are not shown
     assert db.scalar("SELECT COUNT(*) FROM journal WHERE character_id = 777") == 1
-    assert queries.overview(db, "2026-06")["total"].total == pytest.approx(65e6 + 5e6)
+    assert queries.overview(db, "2026-06")["total"].total == pytest.approx(75e6 + 7e6 + 5e6)
     ins = queries.insight(db, "2026-06", "1", "person")
-    # transfer to the alt and the corp withdrawal are "giroconti"; the market sale
-    # whose transaction RIFT lost is taken from the journal
+    # transfer to the alt and the corp withdrawal are "giroconti"; sales come from
+    # transactions, the one RIFT lost from the journal; the buy order fill is a supplier
     assert sorted((r["id"], r["income"]) for r in ins["clients"]) == [
-        (2112000005, pytest.approx(40e6)), (2112000006, pytest.approx(25e6))]
-    assert ins["suppliers"] == []
+        (2112000005, pytest.approx(40e6)), (2112000006, pytest.approx(25e6)),
+        (2112000008, pytest.approx(10e6)), (2112000009, pytest.approx(7e6))]
+    assert [(r["id"], r["expenses"]) for r in ins["suppliers"]] == [
+        (2112000007, pytest.approx(6e6))]
+    d = queries.counterparty_detail(db, "2026-06", "1", 2112000006, "person")
+    assert d["count"] == 1 and d["rows"][0]["source"] == "market"  # not the journal twice
+    d = queries.counterparty_detail(db, "2026-06", "1", 2112000008, "person")
+    assert d["rows"][0]["source"] == "journal" and d["rows"][0]["ref_type"] == "market_transaction"
     d = queries.counterparty_detail(db, "2026-06", "1", 2112000005, "person")
     assert d["name"] == "Rift Buyer" and d["count"] == 1 and d["rows"][0]["source"] == "market"
     assert d["rows"][0]["quantity"] == 4
@@ -456,10 +476,7 @@ def test_rift_import_and_transfers(env, tmp_path):
     assert [i["type_name"] for i in c["received"]] == ["Veldspar"]
     assert c["items_value"] == pytest.approx(10 * 20 - 2_000_000 * 5)
     # an imported entry whose contract was never synced says so
-    with db.connect() as conn:
-        conn.execute("UPDATE journal SET context_id = 999, context_id_type = 'contract_id' "
-                     "WHERE id = 9002")
-    d = queries.counterparty_detail(db, "2026-06", "1", 2112000006, "person")
+    d = queries.counterparty_detail(db, "2026-06", "1", 2112000009, "person")
     assert d["rows"][0]["contract_id"] == 999 and d["rows"][0]["contract"] is None
     corp = queries.counterparty_detail(db, "2026-06", "1", 98000002, "corp")
     assert corp["income"] == pytest.approx(40e6)

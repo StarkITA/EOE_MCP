@@ -287,6 +287,11 @@ class Database:
                 cols = {r[1] for r in conn.execute(f"PRAGMA table_info({table})")}
                 if column not in cols:
                     conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {decl}")
+            # history imported from RIFT before its context types were mapped to ESI's
+            for rift, esi in (("Contract", "contract_id"),
+                              ("MarketTransaction", "market_transaction_id")):
+                conn.execute("UPDATE journal SET context_id_type = ? WHERE context_id_type = ?",
+                             (esi, rift))
             row = conn.execute("SELECT value FROM app_settings WHERE key = 'price_view'").fetchone()
             self._create_price_view(conn, row[0] if row else "")
 

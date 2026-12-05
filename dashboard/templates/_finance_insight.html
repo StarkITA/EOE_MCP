@@ -28,7 +28,7 @@
     <tr><td class="muted">{{ e.date[:16]|replace('T', ' ') }}</td><td>{{ e.character_name }}</td>
       {% if by == 'corp' %}<td>{{ e.party_name }}</td>{% endif %}
       <td>{% if e.source == 'market' %}<span class="tag">{{ _("Vendita") if e.ref_type == 'sell' else _("Acquisto") }}</span>{% else %}<span class="tag">{{ cat_label(e.category) }}</span> {{ e.ref_type|ref_type }}{% endif %}</td>
-      <td class="muted">{% if e.source == 'market' %}{{ '{:,}'.format(e.quantity) }} × {{ e.type_name }} @ {{ e.unit_price|isk }}{% else %}{{ e.description or '' }}{% if e.reason %} · {{ e.reason }}{% endif %}{% endif %}
+      <td class="muted">{% if e.source == 'market' %}{{ '{:,}'.format(e.quantity) }} × {{ e.type_name }} @ {{ e.unit_price|isk }}{% else %}{{ e.description or '' }}{% if e.reason %} · {{ e.reason }}{% endif %}{% if e.ref_type == 'market_transaction' %}<div class="small">{{ _("Oggetto non noto: transazione di mercato non disponibile (non arrivata da ESI né dall'import di RIFT).") }}</div>{% endif %}{% endif %}
         {% if e.contract_id %}{% set c = e.contract %}
         <div class="contract-box">{% if c %}
           <div>{{ _('Contratto') }} #{{ c.contract_id }} · {{ _(c.type_it) }} · {{ _(c.status_it) }}{% if c.title %} · “{{ c.title }}”{% endif %} · {{ _("emesso da te") if c.you_issued else _("emesso dalla controparte") }}</div>
