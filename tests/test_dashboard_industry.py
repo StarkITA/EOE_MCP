@@ -582,3 +582,12 @@ def test_db_migration_adds_columns(tmp_path):
     db = Database(path)
     cols = {r[1] for r in db.query("PRAGMA table_info(project_nodes)")}
     assert "batch_runs" in cols
+
+
+def test_static_assets_are_versioned(iweb):
+    from dashboard.app import static_version
+    client, _ = iweb
+    page = client.get("/industria/progetti").text
+    v = static_version()
+    assert f"/static/app.js?v={v}" in page and f"/static/style.css?v={v}" in page
+    assert client.get(f"/static/app.js?v={v}").status_code == 200

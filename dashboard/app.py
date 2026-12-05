@@ -37,6 +37,18 @@ log = logging.getLogger("dashboard")
 HERE = Path(__file__).parent
 COOKIE = "eve_dash_session"
 IMAGE_SERVER = "https://images.evetech.net"
+
+
+def static_version() -> str:
+    """Short hash of the static files, appended as ?v= so browsers and proxies
+    fetch the new CSS/JS after an update instead of a cached copy."""
+    import hashlib
+    h = hashlib.sha256()
+    for f in sorted((HERE / "static").glob("*")):
+        if f.is_file():
+            h.update(f.name.encode())
+            h.update(f.read_bytes())
+    return h.hexdigest()[:10]
 TABS = ["Tutto"] + [c for c in CATEGORIES if c != "Trasferimenti"]
 
 
@@ -132,7 +144,7 @@ def create_app(
     env.filters["month_label"] = queries.month_label
     env.filters["ref_type"] = nice_ref_type
     env.globals.update(IMAGE_SERVER=IMAGE_SERVER, color_for=color_for, charts=charts,
-                       CATEGORIES=CATEGORIES, set=set)
+                       CATEGORIES=CATEGORIES, set=set, STATIC_V=static_version())
 
     def render(request: Request, name: str, http_status: int = 200, **ctx) -> HTMLResponse:
         ctx.setdefault("user", getattr(request.state, "user", None))
