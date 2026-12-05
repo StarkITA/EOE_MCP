@@ -34,7 +34,27 @@
     if (on) saved.add(node.dataset.key); else saved.delete(node.dataset.key);
   }
   function persist() { localStorage.setItem(KEY, JSON.stringify([...saved].slice(-2000))); }
+  // Small screens: menu button opens the navigation.
+  const topbar = document.querySelector(".topbar");
+  const navBtn = topbar && topbar.querySelector(".nav-toggle");
+  if (navBtn) navBtn.addEventListener("click", () => {
+    const open = topbar.classList.toggle("open");
+    navBtn.setAttribute("aria-expanded", String(open));
+  });
   function init(root) {
+    // Wide tables and charts scroll sideways inside their panel on phones.
+    root.querySelectorAll("table, svg.chart").forEach((el) => {
+      if (el.parentElement.closest(".table-scroll")) return;
+      const wrap = document.createElement("div");
+      wrap.className = "table-scroll";
+      el.parentNode.insertBefore(wrap, el);
+      wrap.appendChild(el);
+    });
+    // Charts end with the most recent data: show that end first.
+    root.querySelectorAll(".table-scroll > svg.chart").forEach((svg) => {
+      const wrap = svg.parentElement;
+      wrap.scrollLeft = wrap.scrollWidth;
+    });
     // Auto-submit filter selects.
     root.querySelectorAll("form.filters select").forEach((s) =>
       s.addEventListener("change", () => s.form.submit()));

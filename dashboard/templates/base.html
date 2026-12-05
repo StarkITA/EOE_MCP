@@ -9,7 +9,8 @@
 <body>
 <header class="topbar">
   <div class="brand"><span class="dot"></span>Capsuleer Ledger</div>
-  <nav class="nav">
+  <button class="nav-toggle ghost" type="button" aria-controls="main-nav" aria-expanded="false" aria-label="{{ _('Menu') }}">☰</button>
+  <nav class="nav" id="main-nav">
     {% for href, label in [("/", _("Panoramica")), ("/finanze", _("Finanze")), ("/mercato", _("Mercato")), ("/contratti", _("Contratti")), ("/industria", _("Industria")), ("/asset", _("Asset")), ("/personaggi", _("Personaggi"))] %}
     <a href="{{ href }}" class="{{ 'on' if path == href or (href != '/' and path.startswith(href ~ '/')) else '' }}">{{ label }}</a>
     {% endfor %}
@@ -17,7 +18,7 @@
   {% if user %}
   <div class="me">
     <img src="{{ IMAGE_SERVER }}/characters/{{ user.character_id }}/portrait?size=64" alt="">
-    <span>{{ user.name }}</span>
+    <span class="me-name">{{ user.name }}</span>
     <a href="/impostazioni" class="settings-link{{ ' on' if path.startswith('/impostazioni') }}" title="{{ _('Impostazioni') }}" aria-label="{{ _('Impostazioni') }}">⚙</a>
     <form method="post" action="/logout" data-sync><button class="ghost" type="submit">{{ _("Esci") }}</button></form>
   </div>
