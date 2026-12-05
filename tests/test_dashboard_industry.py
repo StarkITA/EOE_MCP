@@ -648,3 +648,49 @@ def test_change_item_quantity(iweb, ienv):
     assert ind.get_project(db, pid)["items"][0]["quantity"] == 15   # invalid: unchanged
     plan = ind.build_plan(db, ind.get_sde(), ind.get_project(db, pid), {}, {})
     assert plan["jobs"][0].runs == 15
+
+
+def _skills(db, cid, levels):
+    with db.connect() as conn:
+        conn.execute("DELETE FROM char_skills WHERE character_id = ?", (cid,))
+        conn.executemany("INSERT INTO char_skills VALUES (?, ?, ?)",
+                         [(cid, sid, lvl) for sid, lvl in levels.items()])
+
+
+def test_skills_are_synced(ienv):
+    db = ienv["db"]
+    levels = {r["character_id"]: r["level"] for r in db.query(
+        "SELECT * FROM char_skills WHERE skill_id = 3380")}
+    assert levels == {MAIN: 5, ALT: 2}     # active level (alpha clone limits)
+
+
+def test_skills_check_flags_items_nobody_can_build(iweb, ienv, sde):
+    client, store_path = iweb
+    FacilityStore(store_path).save(_yard("Yard"))
+    db = ienv["db"]
+    pid = ind.create_project(db, "Titan", None, None, False, False)
+    ind.add_item(db, pid, 671, 1)
+    ind.add_item(db, pid, 587, 1)
+    ind.set_node(db, pid, 21027, build=1)
+    # No skills synced yet: unknown, nothing flagged.
+    with db.connect() as conn:
+        conn.execute("DELETE FROM char_skills")
+    plan = ind.build_plan(db, sde, ind.get_project(db, pid), {}, {})
+    assert not plan["skills_known"] and plan["skill_missing"] == 0
+    _skills(db, MAIN, {3380: 5})                 # Industry V, no capital construction
+    _skills(db, ALT, {3380: 3, 22242: 1})        # Industry III: too low for plates
+    plan = ind.build_plan(db, sde, ind.get_project(db, pid), {}, {})
+    jobs = {j.product_type_id: j for j in plan["jobs"]}
+    assert jobs[587].skill_status == "ok" and set(jobs[587].capable) == {"Main Pilot", "Alt Pilot"}
+    plates = jobs[21027]
+    assert plates.skill_status == "missing" and plan["skill_missing"] == 1
+    assert plates.skill_gaps["Main Pilot"] == ["Capital Ship Construction 1 (ha 0)"]
+    assert plates.skill_gaps["Alt Pilot"] == ["Industry 4 (ha 3)"]
+    assert jobs[671].skill_status == "ok"        # Erebus: no skills in the fixture
+    page = client.get(f"/industria/progetti/{pid}").text
+    assert "skill mancanti" in page and "nessun personaggio ha le skill" in page
+    tab = client.get(f"/industria/progetti/{pid}?tab=skill").text
+    assert "Skill necessarie" in tab and "Capital Ship Construction" in tab and "✗" in tab
+    _skills(db, ALT, {3380: 4, 22242: 1})
+    plan = ind.build_plan(db, sde, ind.get_project(db, pid), {}, {})
+    assert plan["skill_missing"] == 0

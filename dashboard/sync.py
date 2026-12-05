@@ -35,6 +35,7 @@ SCOPE_MINING = "esi-industry.read_character_mining.v1"
 SCOPE_STRUCTURES = "esi-universe.read_structures.v1"
 SCOPE_CONTRACTS = "esi-contracts.read_character_contracts.v1"
 SCOPE_BLUEPRINTS = "esi-characters.read_blueprints.v1"
+SCOPE_SKILLS = "esi-skills.read_skills.v1"
 ITEMS_PER_PASS = 50  # contract item lookups per character per pass
 
 
@@ -55,6 +56,7 @@ DATASETS: list[Dataset] = [
     Dataset("mining", "Mining ledger", SCOPE_MINING, 60 * 60),
     Dataset("contracts", "Contratti", SCOPE_CONTRACTS, 30 * 60),
     Dataset("blueprints", "Blueprint", SCOPE_BLUEPRINTS, 60 * 60),
+    Dataset("skills", "Skill", SCOPE_SKILLS, 6 * 60 * 60),
 ]
 DATASET_BY_NAME = {d.name: d for d in DATASETS}
 PRICES_INTERVAL = 6 * 3600
@@ -316,6 +318,17 @@ class Syncer:
                   b.get("location_flag"), b.get("quantity", -1), b.get("material_efficiency"),
                   b.get("time_efficiency"), b.get("runs")) for b in res.data or []],
             )
+        return res.expires
+
+    def _sync_skills(self, client: ESIClient, char_id: int) -> Optional[datetime]:
+        res = history.skills(client)
+        rows = (res.data or {}).get("skills", [])
+        with self.db.connect() as conn:
+            conn.execute("DELETE FROM char_skills WHERE character_id = ?", (char_id,))
+            conn.executemany(
+                "INSERT OR REPLACE INTO char_skills(character_id, skill_id, level) VALUES (?, ?, ?)",
+                [(char_id, s["skill_id"], s.get("active_skill_level", s.get("trained_skill_level", 0)))
+                 for s in rows])
         return res.expires
 
     def _sync_balance(self, client: ESIClient, char_id: int) -> Optional[datetime]:

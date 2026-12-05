@@ -337,6 +337,43 @@ class Job:
     bpc_cost: float = 0.0
     total_cost: float = 0.0
     unit_cost: float = 0.0
+    skills: list = field(default_factory=list)     # [{"type_id", "name", "level"}]
+    skill_status: str = "unknown"  # ok | missing | unknown (no character skills synced)
+    capable: list = field(default_factory=list)    # names of characters that can run it
+    skill_gaps: dict = field(default_factory=dict)  # character name -> ["Skill N (ha M)"]
+
+
+# ── skills ──────────────────────────────────────────────────────
+
+def character_skills(db: Database) -> dict[int, dict]:
+    """{character_id: {"name", "skills": {skill_id: level}}} for characters with synced skills."""
+    names = {r["character_id"]: r["name"] for r in db.query(
+        "SELECT character_id, name FROM characters")}
+    out: dict[int, dict] = {}
+    for r in db.query("SELECT character_id, skill_id, level FROM char_skills"):
+        if r["character_id"] not in names:
+            continue
+        out.setdefault(r["character_id"], {"name": names[r["character_id"]], "skills": {}})
+        out[r["character_id"]]["skills"][r["skill_id"]] = r["level"]
+    return out
+
+
+def check_skills(sde: SDE, required: list[dict], chars: dict[int, dict]) -> dict[str, Any]:
+    """Who can run a job needing `required` ([{"typeID", "level"}] from the SDE)."""
+    req = [{"type_id": int(r["typeID"]), "name": sde.type_name(int(r["typeID"])),
+            "level": int(r["level"])} for r in required]
+    if not chars:
+        return {"skills": req, "status": "unknown", "capable": [], "gaps": {}}
+    capable, gaps = [], {}
+    for c in sorted(chars.values(), key=lambda c: c["name"].lower()):
+        miss = [f"{r['name']} {r['level']} (ha {c['skills'].get(r['type_id'], 0)})"
+                for r in req if c["skills"].get(r["type_id"], 0) < r["level"]]
+        if miss:
+            gaps[c["name"]] = miss
+        else:
+            capable.append(c["name"])
+    return {"skills": req, "status": "ok" if capable else "missing",
+            "capable": capable, "gaps": gaps}
 
 
 # ── per-component choices of a project ──────────────────────────
@@ -597,6 +634,16 @@ def build_plan(db: Database, sde: SDE, project: dict, facilities: dict[str, Faci
             demand[m["type_id"]] += m["quantity"]
         jobs[type_id] = job
 
+    chars = character_skills(db)
+    for job in jobs.values():
+        bp = bps[job.product_type_id]
+        chk = check_skills(sde, bp["activities"][job.activity].get("skills", []), chars)
+        job.skills, job.skill_status = chk["skills"], chk["status"]
+        job.capable, job.skill_gaps = chk["capable"], chk["gaps"]
+        if job.skill_status == "missing":
+            warnings.append(f"{sde.type_name(job.product_type_id)}: nessun personaggio ha le skill "
+                            "per costruirlo (vedi la tab Skill).")
+
     # Costs bottom-up: deepest components first.
     def unit_cost(type_id: int) -> float:
         return jobs[type_id].unit_cost if type_id in jobs else price(type_id)
@@ -699,6 +746,9 @@ def build_plan(db: Database, sde: SDE, project: dict, facilities: dict[str, Faci
     time_chain = max((longest(t, frozenset()) for t in roots if t in jobs), default=0)
     return {
         "time_chain": time_chain,
+        "skill_chars": sorted((c["name"] for c in chars.values()), key=str.lower),
+        "skills_known": bool(chars),
+        "skill_missing": sum(1 for j in job_list if j.skill_status == "missing"),
         "time_jobs": sum(job_seconds(j) for j in job_list),
         "jobs": job_list,
         "tree": tree,

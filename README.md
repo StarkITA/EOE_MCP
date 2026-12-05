@@ -547,6 +547,14 @@ Ref types are grouped into activities in `dashboard/categories.py`. Active
 hours = distinct UTC hours with at least one income entry. Asset value uses
 the estimate price; blueprint copies count as zero.
 
+**Skills.** Each character's skills are synced every 6 h
+(`esi-skills.read_skills.v1`, already in the default scopes). A project has a
+*Skill* tab: for every item it builds, the skills the blueprint or reaction
+formula requires (from the SDE) against each character's active level, with
+what is missing on hover. Items no linked character can build get a "skill
+mancanti" flag in the tree and a warning at the top. Time and cost estimates
+still assume level 5.
+
 **No full reloads.** POST forms (buy/build, node settings, prices, project
 and settings forms) are sent in the background by `static/app.js`; the page
 the server answers with replaces `<main>` in place, keeping the scroll position

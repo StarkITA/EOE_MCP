@@ -131,6 +131,13 @@ def blueprints(client: ESIClient) -> Fetched:
     return _get_all(client, f"/characters/{client.character_id}/blueprints/")
 
 
+def skills(client: ESIClient) -> Fetched:
+    """Trained skills: {"skills": [{"skill_id", "active_skill_level",
+    "trained_skill_level", ...}], "total_sp"}. Scope: esi-skills.read_skills.v1
+    """
+    return _get(client, f"/characters/{client.character_id}/skills/")
+
+
 def industry_systems(client: ESIClient) -> Fetched:
     """Industry cost indices of every solar system (public)."""
     return _get(client, "/industry/systems/", authenticated=False)
