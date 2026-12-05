@@ -38,6 +38,11 @@
     // Auto-submit filter selects.
     root.querySelectorAll("form.filters select").forEach((s) =>
       s.addEventListener("change", () => s.form.submit()));
+    // Inputs saved as soon as they change (e.g. project quantities).
+    root.querySelectorAll("input[data-autosubmit]").forEach((input) =>
+      input.addEventListener("change", () => {
+        if (input.value && input.checkValidity()) input.form.requestSubmit();
+      }));
     // Autocomplete from a JSON endpoint into the input's datalist.
     root.querySelectorAll("input[data-suggest]").forEach((input) => {
       const list = document.getElementById(input.getAttribute("list"));

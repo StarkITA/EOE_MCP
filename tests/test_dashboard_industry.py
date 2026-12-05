@@ -629,3 +629,22 @@ def test_async_forms_opt_outs(iweb):
     assert 'action="/logout" data-sync' in page and 'action="/personaggi/aggiungi" data-sync' in page
     js = client.get("/static/app.js").text
     assert 'addEventListener("submit"' in js and 'getAttribute("action")' in js
+
+
+def test_change_item_quantity(iweb, ienv):
+    client, _ = iweb
+    db = ienv["db"]
+    pid = ind.create_project(db, "Rifters", None, None, False, False)
+    ind.add_item(db, pid, 587, 2)
+    iid = ind.get_project(db, pid)["items"][0]["id"]
+    page = client.get(f"/industria/progetti/{pid}").text
+    assert f'/oggetti/{iid}/quantita' in page and "data-autosubmit" in page
+    r = client.post(f"/industria/progetti/{pid}/oggetti/{iid}/quantita", data={"quantity": "15"},
+                    follow_redirects=False)
+    assert r.status_code == 303 and r.headers["location"] == f"/industria/progetti/{pid}"
+    assert ind.get_project(db, pid)["items"][0]["quantity"] == 15
+    client.post(f"/industria/progetti/{pid}/oggetti/{iid}/quantita", data={"quantity": "0"})
+    client.post(f"/industria/progetti/{pid}/oggetti/{iid}/quantita", data={"quantity": "abc"})
+    assert ind.get_project(db, pid)["items"][0]["quantity"] == 15   # invalid: unchanged
+    plan = ind.build_plan(db, ind.get_sde(), ind.get_project(db, pid), {}, {})
+    assert plan["jobs"][0].runs == 15

@@ -238,3 +238,6 @@ button.building-btn { background: rgba(95, 179, 122, .14); border-color: #1d5a2a
 
 form.busy { opacity: .6; pointer-events: none; }
 body.loading, body.loading * { cursor: progress !important; }
+
+.qty-form { margin: 0; display: inline-block; }
+.qty-form input { width: 96px; text-align: right; }
