@@ -632,6 +632,19 @@ def create_app(
         return _redirect(f"/industria/progetti/{pid}#n{tid}")
 
     @page
+    async def project_item_quantity(request: Request) -> Response:
+        pid, iid = request.path_params["pid"], request.path_params["iid"]
+        f = await _form(request)
+        try:
+            qty = int(float(f.get("quantity", "").replace(".", "").replace(",", ".") or 0))
+        except ValueError:
+            qty = 0
+        if qty >= 1:
+            await anyio.to_thread.run_sync(
+                lambda: ind.set_item_quantity(db, pid, iid, min(qty, 10_000_000)))
+        return _redirect(f"/industria/progetti/{pid}")
+
+    @page
     async def project_remove_item(request: Request) -> Response:
         pid, iid = request.path_params["pid"], request.path_params["iid"]
         await anyio.to_thread.run_sync(lambda: ind.remove_item(db, pid, iid))
@@ -912,6 +925,8 @@ def create_app(
         Route("/industria/progetti/{pid:int}", project_page, methods=["GET", "POST"]),
         Route("/industria/progetti/{pid:int}/oggetti", project_add_item, methods=["POST"]),
         Route("/industria/progetti/{pid:int}/prezzi", project_price_side, methods=["POST"]),
+        Route("/industria/progetti/{pid:int}/oggetti/{iid:int}/quantita", project_item_quantity,
+              methods=["POST"]),
         Route("/industria/progetti/{pid:int}/oggetti/{iid:int}/rimuovi", project_remove_item,
               methods=["POST"]),
         Route("/industria/progetti/{pid:int}/elimina", project_delete, methods=["POST"]),

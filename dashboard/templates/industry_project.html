@@ -15,7 +15,8 @@
     <table>
       <tr><th></th><th>Prodotto</th><th class="num">Quantità</th><th></th></tr>
       {% for it in project["items"] %}
-      <tr><td class="icon"><img src="{{ IMAGE_SERVER }}/types/{{ it.type_id }}/icon?size=32" alt="" loading="lazy"></td><td>{{ it.name or ('#' ~ it.type_id) }}</td><td class="num">{{ '{:,}'.format(it.quantity) }}</td>
+      <tr><td class="icon"><img src="{{ IMAGE_SERVER }}/types/{{ it.type_id }}/icon?size=32" alt="" loading="lazy"></td><td>{{ it.name or ('#' ~ it.type_id) }}</td><td class="num"><form method="post" action="/industria/progetti/{{ project.id }}/oggetti/{{ it.id }}/quantita" class="qty-form">
+          <input type="number" name="quantity" min="1" step="1" value="{{ it.quantity }}" data-autosubmit aria-label="Quantità di {{ it.name }}"></form></td>
         <td class="num"><form method="post" action="/industria/progetti/{{ project.id }}/oggetti/{{ it.id }}/rimuovi"><button class="ghost" type="submit">Togli</button></form></td></tr>
       {% else %}<tr><td colspan="4" class="muted">Aggiungi un prodotto qui sotto.</td></tr>{% endfor %}
     </table>

@@ -298,6 +298,12 @@ def add_item(db: Database, project_id: int, type_id: int, quantity: int) -> None
                      (project_id, type_id, quantity))
 
 
+def set_item_quantity(db: Database, project_id: int, item_id: int, quantity: int) -> None:
+    with db.connect() as conn:
+        conn.execute("UPDATE project_items SET quantity = ? WHERE id = ? AND project_id = ?",
+                     (max(1, int(quantity)), item_id, project_id))
+
+
 def remove_item(db: Database, project_id: int, item_id: int) -> None:
     with db.connect() as conn:
         conn.execute("DELETE FROM project_items WHERE id = ? AND project_id = ?",
