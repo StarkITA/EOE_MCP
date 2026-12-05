@@ -40,6 +40,49 @@ def normalize_public_url(value: Optional[str]) -> Optional[str]:
     return value
 
 
+def expand_allowed_hosts(hosts: list[str]) -> list[str]:
+    """Accept each host with or without a port ("eve.example.com" also allows
+    "eve.example.com:443"); proxies differ in whether they forward the port."""
+    out: list[str] = []
+    for h in hosts:
+        h = h.strip().lower()
+        if "://" in h:
+            h = h.split("://", 1)[1]
+        h = h.rstrip("/")
+        if not h:
+            continue
+        out.append(h)
+        if not h.endswith(":*") and ":" not in h.rsplit("]", 1)[-1]:
+            out.append(f"{h}:*")
+    return list(dict.fromkeys(out))
+
+
+def transport_security_for(settings: "RemoteSettings") -> tuple[Any, str]:
+    """TransportSecuritySettings for the HTTP server, plus a log description.
+
+    Host validation (DNS-rebinding protection) is on only when
+    EVE_MCP_ALLOWED_HOSTS lists host names; "*" or an empty value turns it off,
+    which is what you want behind a reverse proxy that already routes by host.
+    """
+    from mcp.server.transport_security import TransportSecuritySettings
+
+    hosts = [h for h in settings.allowed_hosts if h.strip()]
+    if hosts and "*" not in hosts:
+        allowed = expand_allowed_hosts(hosts)
+        # Origin is only checked when a client sends one (browsers, web apps).
+        origins = settings.allowed_origins or (
+            [f"https://{h}" for h in allowed if not h.endswith(":*")]
+            + ["https://claude.ai", "https://claude.com"])
+        return (TransportSecuritySettings(enable_dns_rebinding_protection=True,
+                                          allowed_hosts=allowed,
+                                          allowed_origins=origins),
+                f"Host validation on: {', '.join(allowed)}")
+    if settings.host in LOOPBACK_HOSTS and not hosts:
+        return None, "Host validation: mcp default (localhost only)"
+    return (TransportSecuritySettings(enable_dns_rebinding_protection=False),
+            "Host validation off (any Host header accepted)")
+
+
 def _env_list(name: str) -> list[str]:
     return [v.strip() for v in os.environ.get(name, "").split(",") if v.strip()]
 

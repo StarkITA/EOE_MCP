@@ -259,7 +259,7 @@ HTTP settings (flags win over environment variables):
 | `EVE_MCP_AUTH_TOKEN` | | none | Require `Authorization: Bearer <token>` on every request |
 | `EVE_MCP_ALLOW_NO_AUTH` | | `0` | Set to `1` to leave the MCP endpoint open (no token) |
 | `EVE_MCP_LOGIN_KEY` | | `EVE_MCP_AUTH_TOKEN` | Access key for the browser `/login` page, independent of the MCP endpoint |
-| `EVE_MCP_ALLOWED_HOSTS` | | none | Comma-separated public host names; enables Host header validation |
+| `EVE_MCP_ALLOWED_HOSTS` | | none | Comma-separated public host names; enables Host header validation (each name is accepted with or without a port; `*` or empty = off) |
 | `EVE_MCP_ALLOWED_ORIGINS` | | none | Allowed `Origin` values when `EVE_MCP_ALLOWED_HOSTS` is set (browser clients) |
 | `EVE_MCP_CALLBACK_PATH` | | path of `callback_url` | Path of the SSO callback route, if the proxy rewrites paths |
 
@@ -368,7 +368,7 @@ server {
 }
 ```
 
-Then set `EVE_MCP_ALLOWED_HOSTS=eve.example.com` in `.env` and restart, so requests with any other Host header are rejected.
+Optionally set `EVE_MCP_ALLOWED_HOSTS=eve.example.com` in `.env` and restart, so requests with any other Host header are rejected. Do it only if your proxy forwards the original Host header (nginx: `proxy_set_header Host $host;`, Caddy and Traefik do it by default); otherwise every request fails with **421 Invalid Host header**. The server logs at startup whether Host validation is on and, for each rejected request, the Host it received (`Invalid Host header: ...`).
 
 **Serving under a sub-path** (e.g. `https://example.com/eve/`): either keep the prefix (`EVE_MCP_PATH=/eve/mcp`, `callback_url: https://example.com/eve/callback`, proxy without rewriting), or let the proxy strip it and set `EVE_MCP_CALLBACK_PATH=/callback` while `callback_url` keeps the public `/eve/callback`.
 
@@ -1126,6 +1126,7 @@ job cost = EIV × (cost index × hull_cost × rig_cost)
 
 | Problem | What to do |
 |---|---|
+| Client gets **421** (e.g. claude.ai: "requested authentication (status 421)") | If the body is `Invalid Host header`, the server's Host validation rejected the Host your proxy forwards: check `docker compose logs eve-mcp` for `Invalid Host header: ...`, then fix `EVE_MCP_ALLOWED_HOSTS` or remove it. Any other 421 body comes from the reverse proxy (*Misdirected Request*, typically HTTP/2 connection reuse across domains sharing a certificate) |
 | `Cannot write the SDE cache` / `Permission denied` | The data folder isn't writable by the server's user. In Docker, restart the container (it fixes `/data` ownership at startup) or run `sudo chown -R 1000:1000 data` on the host |
 | `SDE not available and download failed` | The first download needs network access to the SDE server. Check your connection or proxy, then call `sde_update` |
 | `Item '...' not found. Similar: [...]` | Names must match exactly (case-insensitive). Use one of the suggested names or the type ID |
