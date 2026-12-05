@@ -52,4 +52,30 @@
       }, 150);
     });
   });
+  // Build tree: collapse/expand components, remembered per browser.
+  const KEY = "bnode-collapsed";
+  const saved = new Set(JSON.parse(localStorage.getItem(KEY) || "[]"));
+  function setCollapsed(node, on) {
+    node.classList.toggle("collapsed", on);
+    const btn = node.querySelector(":scope > .bnode-row .bnode-toggle");
+    if (btn) { btn.setAttribute("aria-expanded", String(!on)); btn.textContent = on ? "▸" : "▾"; }
+    if (on) saved.add(node.dataset.key); else saved.delete(node.dataset.key);
+  }
+  function persist() { localStorage.setItem(KEY, JSON.stringify([...saved].slice(-2000))); }
+  document.querySelectorAll(".bnode[data-key]").forEach((node) => {
+    if (saved.has(node.dataset.key)) setCollapsed(node, true);
+    const btn = node.querySelector(":scope > .bnode-row .bnode-toggle");
+    if (btn) btn.addEventListener("click", () => {
+      setCollapsed(node, !node.classList.contains("collapsed")); persist();
+    });
+  });
+  document.querySelectorAll("[data-tree]").forEach((b) => b.addEventListener("click", () => {
+    const on = b.dataset.tree === "collapse";
+    document.querySelectorAll(".bnode[data-key]").forEach((node) => {
+      if (node.querySelector(":scope > .bnode-children") && !node.classList.contains("root"))
+        setCollapsed(node, on);
+      else if (!on) setCollapsed(node, false);
+    });
+    persist();
+  }));
 })();

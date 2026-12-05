@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import math
+
 import pytest
 from starlette.testclient import TestClient
 
@@ -511,3 +513,72 @@ def test_tree_page_and_node_actions(iweb, ienv):
     assert ind.node_options(db, pid)[34]["price"] == 5.5
     client.post(f"/industria/progetti/{pid}/nodi/21027", data={"action": "reset"})
     assert 21027 not in ind.node_options(db, pid)
+
+
+def test_split_component_into_jobs(ienv, sde):
+    db = ienv["db"]
+    pid = ind.create_project(db, "Titan", None, None, False, False)
+    ind.add_item(db, pid, 671, 1)
+    facs = {"yard": _yard()}
+    ind.set_node(db, pid, 21027, build=1, me=3)
+
+    def plates(plan):
+        return next(j for j in plan["jobs"] if j.product_type_id == 21027)
+
+    def trit(plan):
+        return next(r["quantity"] for r in plan["raw"] if r["type_id"] == 34)
+
+    one = ind.build_plan(db, sde, ind.get_project(db, pid), facs, {})
+    assert plates(one).result["batches"] == [10] and plates(one).max_runs == 100
+    ind.set_node(db, pid, 21027, batch_runs=3)
+    split = ind.build_plan(db, sde, ind.get_project(db, pid), facs, {})
+    job = plates(split)
+    assert job.batch == 3 and job.result["batches"] == [3, 3, 3, 1]
+    assert job.produced == 10
+    # 5000 x 0.97 (ME 3) x 0.99 (Sotiyo) = 4801.5 per run, rounded up per job.
+    plate_trit = sum(math.ceil(round(5000 * n * 0.97 * 0.99, 2)) for n in (3, 3, 3, 1))
+    assert plate_trit == 48017
+    assert trit(split) - trit(one) == 48017 - 48015
+    assert job.install == pytest.approx(plates(one).install)
+
+
+def test_jobs_capped_at_blueprint_max_runs(ienv, sde):
+    db = ienv["db"]
+    pid = ind.create_project(db, "Rifters", None, None, False, False)
+    ind.add_item(db, pid, 587, 400)  # Rifter Blueprint: max 300 runs per job
+    plan = ind.build_plan(db, sde, ind.get_project(db, pid), {}, {})
+    assert plan["jobs"][0].result["batches"] == [300, 100]
+    ind.set_node(db, pid, 587, batch_runs=1000)  # asking for more is capped too
+    plan = ind.build_plan(db, sde, ind.get_project(db, pid), {}, {})
+    assert plan["jobs"][0].result["batches"] == [300, 100]
+
+
+def test_batch_route_and_tree_controls(iweb, ienv):
+    client, store_path = iweb
+    db = ienv["db"]
+    FacilityStore(store_path).save(_yard("Yard"))
+    pid = ind.create_project(db, "Titan", None, None, False, False)
+    ind.add_item(db, pid, 671, 1)
+    ind.set_node(db, pid, 21027, build=1)
+    client.post(f"/industria/progetti/{pid}/nodi/21027", data={"me": "", "te": "", "batch": "4"})
+    assert ind.node_options(db, pid)[21027]["batch_runs"] == 4
+    page = client.get(f"/industria/progetti/{pid}").text
+    assert "3 job (4 + 4 + 2 run)" in page and "max 100/job" in page
+    assert 'class="bnode-toggle"' in page and 'data-tree="collapse"' in page
+    client.post(f"/industria/progetti/{pid}/nodi/21027", data={"me": "", "te": "", "batch": ""})
+    assert ind.node_options(db, pid)[21027]["batch_runs"] is None
+
+
+def test_db_migration_adds_columns(tmp_path):
+    import sqlite3
+    from dashboard.db import Database
+    path = tmp_path / "old.db"
+    conn = sqlite3.connect(path)
+    conn.execute("CREATE TABLE project_nodes (project_id INTEGER, type_id INTEGER, build INTEGER,"
+                 " me INTEGER, te INTEGER, facility TEXT, bpc_isk_run REAL, price REAL,"
+                 " PRIMARY KEY (project_id, type_id))")
+    conn.commit()
+    conn.close()
+    db = Database(path)
+    cols = {r[1] for r in db.query("PRAGMA table_info(project_nodes)")}
+    assert "batch_runs" in cols

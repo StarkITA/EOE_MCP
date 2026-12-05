@@ -218,3 +218,9 @@ tr.dim td { opacity: .55; }
 button.building-btn { background: rgba(95, 179, 122, .14); border-color: #1d5a2a; color: var(--ok); }
 .bnode-children { margin: 0 0 10px 26px; padding-left: 12px; border-left: 1px solid var(--line); display: flex; flex-direction: column; gap: 8px; }
 .info { color: var(--link); margin-left: 4px; font-size: 12px; }
+.bnode-toggle { width: 26px; height: 26px; padding: 0; flex: none; font-size: 14px; line-height: 1;
+  background: transparent; border: 1px solid var(--line); color: var(--muted); clip-path: none; }
+.bnode-toggle:hover { color: var(--text); border-color: var(--accent-dim, var(--line)); }
+.bnode-toggle-space { width: 26px; flex: none; }
+.bnode.collapsed > .bnode-children { display: none; }
+.tree-tools { display: flex; gap: 8px; }

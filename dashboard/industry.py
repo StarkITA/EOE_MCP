@@ -288,6 +288,8 @@ class Job:
     facility_name: Optional[str] = None
     facility_auto: bool = False
     facility_reason: str = ""
+    max_runs: int = 0
+    batch: int = 0          # runs per job when split, 0 = one job
     produced: int = 0
     materials_cost: float = 0.0
     install: float = 0.0
@@ -304,7 +306,7 @@ def node_options(db: Database, project_id: int) -> dict[int, dict]:
 
 
 def set_node(db: Database, project_id: int, type_id: int, **fields: Any) -> None:
-    allowed = {"build", "me", "te", "facility", "bpc_isk_run", "price"}
+    allowed = {"build", "me", "te", "facility", "bpc_isk_run", "price", "batch_runs"}
     sets = {k: v for k, v in fields.items() if k in allowed}
     if not sets:
         return
@@ -411,12 +413,45 @@ def build_plan(db: Database, sde: SDE, project: dict, facilities: dict[str, Faci
         p = opts.get(type_id, {}).get("price")
         return float(p) if p is not None else market.get(type_id, 0.0)
 
-    def run_job(bp_id: int, runs: int, me: int, te: int, f: Optional[FacilityProfile],
+    def one_job(bp_id: int, runs: int, me: int, te: int, f: Optional[FacilityProfile],
                 activity: str) -> dict:
         ci = cost_index.get((f.solar_system_id, activity), 0.0) if f else None
         return industry_calc.calculate_job(
             sde, bp_id, runs=runs, me=me, te=te, facility=f,
             cost_index=ci if f else None, adjusted_prices=adjusted if f else None)
+
+    def run_job(bp_id: int, runs: int, me: int, te: int, f: Optional[FacilityProfile],
+                activity: str, batch: int = 0) -> dict:
+        """All runs of a component, split into jobs of at most `batch` runs.
+
+        Materials are rounded per job, so splitting can need more of them.
+        """
+        if not batch or batch >= runs:
+            res = one_job(bp_id, runs, me, te, f, activity)
+            res["batches"] = [runs]
+            return res
+        sizes = [batch] * (runs // batch) + ([runs % batch] if runs % batch else [])
+        parts = {n: one_job(bp_id, n, me, te, f, activity) for n in set(sizes)}
+        res = dict(parts[sizes[0]])
+        mats: dict[int, dict] = {}
+        for n in sizes:
+            for m in parts[n]["materials"]:
+                row = mats.setdefault(m["type_id"], dict(m, quantity=0))
+                row["quantity"] += m["quantity"]
+        res["materials"] = list(mats.values())
+        if "job_cost" in res:
+            jc = dict(res["job_cost"])
+            for k in ("estimated_item_value", "gross_cost", "facility_tax", "scc_surcharge",
+                      "alpha_clone_tax", "total"):
+                jc[k] = round(sum(parts[n]["job_cost"][k] for n in sizes), 2)
+            res["job_cost"] = jc
+        res["product"] = dict(res["product"], quantity=sum(parts[n]["product"]["quantity"]
+                                                           for n in sizes))
+        res["runs"] = runs
+        res["batches"] = sizes
+        res["time_seconds"] = parts[sizes[0]]["time_seconds"]  # jobs run in parallel
+        res["time"] = parts[sizes[0]]["time"]
+        return res
 
     def job_value(res: dict) -> float:
         mats = sum(m["quantity"] * price(m["type_id"]) for m in res["materials"])
@@ -434,6 +469,11 @@ def build_plan(db: Database, sde: SDE, project: dict, facilities: dict[str, Faci
         job = Job(bp["blueprint_type_id"], type_id, activity, depth[type_id],
                   quantity_needed=demand[type_id])
         job.runs = max(1, math.ceil(demand[type_id] / per_run))
+        job.max_runs = sde.max_runs.get(bp["blueprint_type_id"], 0)
+        want = int(o.get("batch_runs") or 0)
+        job.batch = min(want or job.runs, job.max_runs or job.runs)
+        if job.batch >= job.runs:
+            job.batch = 0  # one job
         job.me, job.te, job.me_source = _blueprint_efficiency(
             owned.get(bp["blueprint_type_id"], []), activity)
         if o.get("me") is not None:
@@ -464,7 +504,8 @@ def build_plan(db: Database, sde: SDE, project: dict, facilities: dict[str, Faci
             if candidates:
                 scored = sorted(
                     ((job_value(run_job(job.blueprint_type_id, job.runs, job.me, job.te, f,
-                                        activity)), f.name.lower(), f) for f in candidates),
+                                        activity, job.batch)), f.name.lower(), f)
+                     for f in candidates),
                     key=lambda x: (x[0], x[1]))
                 chosen = scored[0][2]
                 job.facility_auto = True
@@ -475,7 +516,8 @@ def build_plan(db: Database, sde: SDE, project: dict, facilities: dict[str, Faci
             else:
                 reason = "nessuna struttura salvata adatta: stazione NPC senza bonus"
         job.facility_reason = reason
-        job.result = run_job(job.blueprint_type_id, job.runs, job.me, job.te, chosen, activity)
+        job.result = run_job(job.blueprint_type_id, job.runs, job.me, job.te, chosen, activity,
+                             job.batch)
         job.facility_name = chosen.name if chosen else None
         job.result["facility_name"] = job.facility_name
         job.produced = job.runs * per_run

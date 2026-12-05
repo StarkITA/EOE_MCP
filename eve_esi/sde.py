@@ -96,6 +96,8 @@ class SDE:
     groups: dict[int, dict[str, Any]] = field(default_factory=dict)
     categories: dict[int, str] = field(default_factory=dict)
     blueprints: dict[int, dict[str, Any]] = field(default_factory=dict)
+    # blueprint type_id -> maxProductionLimit (most runs per job / per copy)
+    max_runs: dict[int, int] = field(default_factory=dict)
     dogma: dict[int, dict[int, float]] = field(default_factory=dict)
     # attribute id -> internal name (e.g. 2594 -> "attributeEngRigMatBonus")
     attribute_names: dict[int, str] = field(default_factory=dict)
@@ -129,6 +131,8 @@ class SDE:
             sde.categories[_record_key(rec)] = _localized(rec.get("name")) or ""
         for rec in _iter_jsonl(d / "blueprints.jsonl"):
             sde.blueprints[_record_key(rec)] = rec.get("activities", {})
+            if rec.get("maxProductionLimit"):
+                sde.max_runs[_record_key(rec)] = int(rec["maxProductionLimit"])
         attrs_path = d / "dogmaAttributes.jsonl"
         if attrs_path.exists():
             for rec in _iter_jsonl(attrs_path):
