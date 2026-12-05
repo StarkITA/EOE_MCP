@@ -68,12 +68,39 @@
   <div class="tile"><div class="k">Profitto</div><div class="v {{ 'pos' if plan.profit > 0 else 'neg' }}">{{ plan.profit|isk }}</div><div class="s">{% if plan.profit_pct is not none %}{{ '%+.1f'|format(plan.profit_pct) }}%{% endif %} · BPO mancanti: {{ plan.missing_bpo }}</div></div>
 </div>
 
+<nav class="tabs subtabs" id="vista">
+  <a href="/industria/progetti/{{ project.id }}#vista" class="{{ 'on' if tab != 'skill' }}">Produzione</a>
+  <a href="/industria/progetti/{{ project.id }}?tab=skill#vista" class="{{ 'on' if tab == 'skill' }}">Skill{% if plan.skill_missing %} <span class="status-pill missing">{{ plan.skill_missing }}</span>{% endif %}</a>
+</nav>
+{% if tab == 'skill' %}
+<section class="panel">
+  <h2>Skill necessarie</h2>
+  {% if not plan.skills_known %}
+  <div class="notice">Nessun personaggio ha ancora le skill sincronizzate. Serve lo scope <code>esi-skills.read_skills.v1</code> (è tra quelli predefiniti): se in Personaggi il dataset "Skill" segna lo scope mancante, ricollega il personaggio con "Aggiungi personaggio".</div>
+  {% endif %}
+  <table class="skills-table">
+    <tr><th>Oggetto</th><th>Skill richieste</th>{% for c in plan.skill_chars %}<th class="c">{{ c }}</th>{% endfor %}</tr>
+    {% for j in plan.jobs %}
+    <tr class="{{ 'row-missing' if j.skill_status == 'missing' }}">
+      <td><div class="nm">{{ sde.type_name(j.product_type_id) if sde else j.product_type_id }}</div>
+        <div class="muted small">{{ 'Reazione' if j.activity == 'reaction' else 'Manufacture' }}{% if j.skill_status == 'missing' %} · <span class="status-pill missing">nessuno può costruirlo</span>{% endif %}</div></td>
+      <td>{% for r in j.skills %}<div>{{ r.name }} <b>{{ r.level }}</b></div>{% else %}<span class="muted">nessuna</span>{% endfor %}</td>
+      {% for c in plan.skill_chars %}{% set gap = j.skill_gaps.get(c) %}
+      <td class="c">{% if gap %}<span class="has-tip sk-no" data-tip="Mancano:&#10;{{ gap|join('&#10;') }}" tabindex="0">✗</span>{% else %}<span class="sk-ok">✓</span>{% endif %}</td>
+      {% endfor %}
+    </tr>
+    {% else %}<tr><td colspan="{{ 2 + plan.skill_chars|length }}" class="muted">Nessun oggetto da costruire: scegli cosa costruire nella tab Produzione.</td></tr>{% endfor %}
+  </table>
+  <p class="muted small">Skill richieste dal blueprint (o dalla formula di reazione) secondo l'SDE, confrontate con il livello attivo delle skill di ogni personaggio, aggiornate ogni 6 ore. Passa il mouse su ✗ per vedere cosa manca. I calcoli di tempi e costi assumono comunque skill a livello 5.</p>
+</section>
+{% else %}
 <section class="panel">
   <div class="panel-head"><h2>Albero di produzione</h2>
     <div class="tree-tools"><button type="button" class="ghost" data-tree="collapse">Comprimi tutto</button> <button type="button" class="ghost" data-tree="expand">Espandi tutto</button></div></div>
   <div class="btree">{% for n in plan.tree %}{{ build_node(n, project, facilities) }}{% endfor %}</div>
   <p class="muted small">Struttura "auto": se nel progetto hai scelto una struttura per manufacture o reazioni uso quella; altrimenti, tra le strutture salvate che possono fare il job, quella che lo rende più economico (costo dei materiali dopo i bonus ME di scafo e rig, più install con indice di costo del sistema, tasse e SCC). Passa il mouse su ⓘ per vedere il confronto. Titan e supercarrier vanno solo sulle strutture con il flag "cantiere supercapital". Skill a livello 5; i costi dei componenti costruiti salgono fino al prodotto finale.</p>
 </section>
+{% endif %}
 
 <section class="panel">
   <h2>Blueprint</h2>

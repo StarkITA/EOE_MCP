@@ -11,6 +11,7 @@
           {% if not n.buildable %}<span class="status-pill">materiale di base</span>{% endif %}
           {% if n.activity == 'reaction' %}<span class="status-pill">reazione</span>{% endif %}
           {% if n.price_override is not none %}<span class="status-pill warn">prezzo personalizzato</span>{% endif %}
+          {% if n.building and j.skill_status == 'missing' %}<span class="status-pill missing has-tip" tabindex="0" data-tip="Nessun personaggio ha le skill:&#10;{% for r in j.skills %}{{ r.name }} {{ r.level }}&#10;{% endfor %}Dettagli nella tab Skill.">skill mancanti</span>{% endif %}
         </div></div>
     </div>
     <div class="bnode-stat"><div class="k">Quantità</div><div class="v">{{ '{:,}'.format(n.quantity) }}</div></div>

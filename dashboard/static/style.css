@@ -241,3 +241,10 @@ body.loading, body.loading * { cursor: progress !important; }
 
 .qty-form { margin: 0; display: inline-block; }
 .qty-form input { width: 96px; text-align: right; }
+
+.subtabs { margin: 18px 0 12px; }
+.skills-table td, .skills-table th { vertical-align: top; }
+.skills-table .c { text-align: center; white-space: nowrap; }
+.skills-table tr.row-missing td { background: rgba(235, 98, 99, .05); }
+.sk-ok { color: var(--ok); }
+.sk-no { color: var(--err); font-weight: 600; }

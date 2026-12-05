@@ -133,6 +133,14 @@ CREATE TABLE IF NOT EXISTS contract_items (
 
 CREATE INDEX IF NOT EXISTS journal_context ON journal(context_id_type, context_id);
 
+-- Skills of each character (active level: alpha clones may train above it).
+CREATE TABLE IF NOT EXISTS char_skills (
+    character_id     INTEGER NOT NULL,
+    skill_id         INTEGER NOT NULL,
+    level            INTEGER NOT NULL,
+    PRIMARY KEY (character_id, skill_id)
+);
+
 CREATE TABLE IF NOT EXISTS blueprints (
     item_id          INTEGER PRIMARY KEY,
     character_id     INTEGER NOT NULL,

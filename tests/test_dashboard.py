@@ -27,6 +27,7 @@ SCOPES = [
     "esi-wallet.read_character_wallet.v1", "esi-assets.read_assets.v1",
     "esi-markets.read_character_orders.v1", "esi-industry.read_character_mining.v1",
     "esi-universe.read_structures.v1", "esi-characters.read_blueprints.v1",
+    "esi-skills.read_skills.v1",
 ]
 
 
@@ -87,6 +88,10 @@ class FakeClient(ESIClient):
             return [], exp
         if path.endswith("/orders/"):
             return [], exp
+        if path.endswith("/skills/"):
+            cid = int(path.split("/")[2])
+            return {"skills": [{"skill_id": 3380, "active_skill_level": 5 if cid == MAIN else 2,
+                                "trained_skill_level": 5}], "total_sp": 1000}, exp
         if path.endswith("/contracts/555/items/"):
             return [{"record_id": 1, "type_id": 34, "quantity": 2_000_000, "is_included": True},
                     {"record_id": 2, "type_id": 1230, "quantity": 10, "is_included": False}], exp

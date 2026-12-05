@@ -533,7 +533,7 @@ def create_app(
             return _redirect("/industria/progetti")
         return render(request, "industry_project.html", section="progetti", error=error,
                       tax_labels_it=ind.TAX_LABELS, fmt_dur=ind.format_duration,
-                      price_sides=ind.PRICE_SIDES, **data)
+                      price_sides=ind.PRICE_SIDES, tab=request.query_params.get("tab", ""), **data)
 
     @page
     async def project_price_side(request: Request) -> Response:
