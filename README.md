@@ -588,6 +588,18 @@ transfers between your characters are left out. Counterparties' corporations
 come from ESI `POST /characters/affiliation/` (table `affiliations`, refreshed
 weekly).
 
+**Import from RIFT (Impostazioni).** ESI returns only the last 30 days of
+wallet journal. If you use [RIFT](https://riftforeve.online), upload its
+`local.db` (or a zip of RIFT's data folder: only `local.db` is read, never its
+`settings.json`, which holds logins) in Impostazioni › *Importa storico da RIFT*.
+Journal entries, market transactions (those RIFT can tie to a character through
+the journal) and counterparties' corporations are added with INSERT OR IGNORE
+on the ESI ids, so re-importing is safe. Characters not linked yet are imported
+too and listed in `own_characters`: their rows stay hidden until linked, and
+ISK moved between any of your characters (or with their corporations) never
+counts as a client or supplier in Insight. Click a counterparty in Insight to
+see the entries behind its total.
+
 **Language.** Impostazioni also sets the interface language, Italian (default)
 or English, for every page and for messages built by the server. Each string
 has an entry in a dictionary file per language, `dashboard/locales/it.json`
@@ -595,7 +607,7 @@ and `en.json`: the key is the Italian text used in the code (`{{ _("...") }}`
 in templates, `t("...")` in Python, `N_("...")` for constants), the value is
 what is shown, with `{name}` placeholders. After adding or changing a string run
 `python -m dashboard.i18n_tools`: it adds missing keys (English ones as
-`TODO: ...`) and lists unused ones; the test suite fails while a key is
+`TODO: ...`) and removes unused ones; the test suite fails while a key is
 missing or still `TODO`.
 
 **Login.** "Accedi con EVE Online" on `/login`. Only characters already in

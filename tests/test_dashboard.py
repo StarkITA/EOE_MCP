@@ -378,3 +378,80 @@ def test_insight_clients_and_suppliers(env):
     tc = next(r for r in corp["clients"] if r["name"] == "Test Corp")
     assert tc["members"] == ["Buyer Person"] and tc["total"] == pytest.approx(85e6)
     assert queries.insight(db, MONTH, "1", "person", character_id=ALT)["clients"] == []
+
+
+def _rift_db(path, alt_unlinked=777):
+    """A tiny RIFT local.db with the same tables RIFT 6 creates."""
+    import sqlite3
+    c = sqlite3.connect(path)
+    c.executescript("""
+        CREATE TABLE WalletJournalEntries (amount DOUBLE PRECISION NULL, balance DOUBLE PRECISION NULL,
+          contextId BIGINT NULL, contextIdType VARCHAR(25) NULL, "date" BIGINT NOT NULL,
+          description TEXT NOT NULL, id BIGINT NOT NULL PRIMARY KEY, reason TEXT NULL,
+          refType TEXT NOT NULL, firstPartyId BIGINT NULL, secondPartyId BIGINT NULL,
+          tax DOUBLE PRECISION NULL, taxReceiverId BIGINT NULL, isCorporationWallet BOOLEAN NOT NULL,
+          characterId INT NULL, corporationId INT NULL, divisionId INT NULL);
+        CREATE TABLE WalletTransactions (clientId BIGINT NOT NULL, "date" BIGINT NOT NULL,
+          isBuy BOOLEAN NOT NULL, isPersonal BOOLEAN NULL, journalRefId BIGINT NOT NULL,
+          locationId BIGINT NOT NULL, quantity BIGINT NOT NULL, transactionId BIGINT NOT NULL PRIMARY KEY,
+          typeId BIGINT NOT NULL, unitPrice DOUBLE PRECISION NOT NULL);
+        CREATE TABLE CharacterAffiliations (characterId INT NOT NULL PRIMARY KEY, corporationId INT NOT NULL,
+          allianceId INT NULL, factionId INT NULL, checkTimestamp BIGINT NOT NULL);
+        CREATE TABLE Characters2 ("name" VARCHAR(37) NOT NULL PRIMARY KEY, characterId INT NULL,
+          status INT NOT NULL, checkTimestamp BIGINT NOT NULL);
+    """)
+    ms = int(datetime(2026, 6, 10, 12, tzinfo=timezone.utc).timestamp() * 1000)
+    J = "INSERT INTO WalletJournalEntries VALUES (?, NULL, NULL, NULL, ?, ?, ?, NULL, ?, ?, ?, NULL, NULL, ?, ?, NULL, NULL)"
+    c.executemany(J, [
+        (40e6, ms, "sale", 9001, "market_transaction", 2112000005, MAIN, 0, MAIN),   # tx kept
+        (25e6, ms, "sale", 9002, "market_transaction", 2112000006, MAIN, 0, MAIN),   # tx lost
+        (-30e6, ms, "to alt", 9003, "player_donation", MAIN, alt_unlinked, 0, MAIN),  # transfer
+        (30e6, ms, "from main", 9004, "player_donation", MAIN, alt_unlinked, 0, alt_unlinked),
+        (5e6, ms, "corp", 9005, "corporation_account_withdrawal", 98000001, MAIN, 0, MAIN),
+        (1e6, ms, "corp wallet", 9006, "player_donation", 1, 2, 1, None),
+    ])
+    c.execute("INSERT INTO WalletTransactions VALUES (2112000005, ?, 0, 1, 9001, 60003760, 4, 501, 34, 1e7)", (ms,))
+    c.execute("INSERT INTO WalletTransactions VALUES (2112000006, ?, 0, 1, 1234567, 60003760, 1, 502, 34, 2.5e7)", (ms,))
+    c.execute("INSERT INTO CharacterAffiliations VALUES (2112000005, 98000002, NULL, NULL, ?)", (ms,))
+    c.executemany("INSERT INTO Characters2 VALUES (?, ?, 1, 0)",
+                  [("Rift Buyer", 2112000005), ("Old Alt", alt_unlinked)])
+    c.commit()
+    c.close()
+
+
+def test_rift_import_and_transfers(env, tmp_path):
+    import zipfile
+    from dashboard import rift_import
+    db, syncer = env["db"], env["syncer"]
+    syncer.run_once()
+    with db.connect() as conn:  # MAIN's corporation, as the sync would store it
+        conn.execute("UPDATE characters SET corporation_id = 98000001 WHERE character_id = ?", (MAIN,))
+    _rift_db(tmp_path / "local.db")
+    with zipfile.ZipFile(tmp_path / "RIFT.zip", "w") as z:
+        z.write(tmp_path / "local.db", "RIFT/local.db")
+        z.writestr("RIFT/settings.json", '{"secret": "never read"}')
+    stats = rift_import.import_rift(db, tmp_path / "RIFT.zip")
+    assert stats["journal"] == 5 and stats["transactions"] == 1 and stats["unassigned"] == 1
+    assert stats["not_linked"] == ["Old Alt"] and stats["characters"] == 2
+    assert rift_import.import_rift(db, tmp_path / "local.db")["journal"] == 0  # no duplicates
+
+    # the unlinked alt's rows wait in the database but are not shown
+    assert db.scalar("SELECT COUNT(*) FROM journal WHERE character_id = 777") == 1
+    assert queries.overview(db, "2026-06")["total"].total == pytest.approx(65e6 + 5e6)
+    ins = queries.insight(db, "2026-06", "1", "person")
+    # transfer to the alt and the corp withdrawal are "giroconti"; the market sale
+    # whose transaction RIFT lost is taken from the journal
+    assert sorted((r["id"], r["income"]) for r in ins["clients"]) == [
+        (2112000005, pytest.approx(40e6)), (2112000006, pytest.approx(25e6))]
+    assert ins["suppliers"] == []
+    d = queries.counterparty_detail(db, "2026-06", "1", 2112000005, "person")
+    assert d["name"] == "Rift Buyer" and d["count"] == 1 and d["rows"][0]["source"] == "market"
+    assert d["rows"][0]["quantity"] == 4
+    corp = queries.counterparty_detail(db, "2026-06", "1", 98000002, "corp")
+    assert corp["income"] == pytest.approx(40e6)
+
+    with pytest.raises(rift_import.RiftImportError):
+        bad = tmp_path / "x.zip"
+        with zipfile.ZipFile(bad, "w") as z:
+            z.writestr("notes.txt", "hi")
+        rift_import.import_rift(db, bad)

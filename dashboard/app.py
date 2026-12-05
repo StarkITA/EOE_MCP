@@ -340,7 +340,10 @@ def create_app(
         def build() -> dict:
             common = {"months": queries.available_months(db), "chars": queries.characters(db)}
             if view == "insight":
-                return {**common, "ins": queries.insight(db, ym, span, by, char)}
+                cp = _int(qp.get("cp"))
+                return {**common, "ins": queries.insight(db, ym, span, by, char),
+                        "detail": queries.counterparty_detail(db, ym, span, cp, by, char)
+                        if cp else None}
             rows, total = queries.journal_page(db, ym, char, cat, page_no)
             return {
                 **common,
@@ -450,14 +453,56 @@ def create_app(
 
         def build() -> dict:
             ps = pricing.load(db)
+            row = db.one("SELECT value FROM app_settings WHERE key = 'rift_import'")
             return {"ps": ps, "janice": pricing.status(db),
                     "markets": pricing.JANICE_MARKETS, "kinds": pricing.PRICE_KINDS,
                     "languages": i18n.LANGUAGES,
+                    "rift": json.loads(row["value"]) if row else None,
+                    "not_linked": [r["name"] for r in db.query(
+                        """SELECT COALESCE(n.name, o.name, '#' || o.character_id) AS name
+                           FROM own_characters o LEFT JOIN names n ON n.id = o.character_id
+                           WHERE o.character_id NOT IN (SELECT character_id FROM characters)
+                           ORDER BY name COLLATE NOCASE""")],
                     "key_hint": ("…" + ps.janice_key[-4:]) if len(ps.janice_key) > 8 else ""}
         data = await anyio.to_thread.run_sync(build)
         return render(request, "settings.html", saved=request.query_params.get("saved"),
                       refreshed=request.query_params.get("refreshed"),
-                      price_error=request.query_params.get("err"), **data)
+                      price_error=request.query_params.get("err"),
+                      rift_done=request.query_params.get("rift"),
+                      rift_error=request.query_params.get("rift_err"), **data)
+
+    @page
+    async def settings_import_rift(request: Request) -> Response:
+        """Upload RIFT's local.db (or a zip of its folder) to import past wallet history."""
+        import tempfile
+
+        from dashboard import rift_import
+        form = await request.form()
+        upload = form.get("file")
+        if upload is None or not hasattr(upload, "read"):
+            return _redirect("/impostazioni?" + urlencode({"rift_err": t("Scegli un file.")}))
+        with tempfile.NamedTemporaryFile(suffix=".upload", delete=False) as tmp:
+            while chunk := await upload.read(1 << 20):
+                tmp.write(chunk)
+        path = Path(tmp.name)
+
+        def run() -> Optional[str]:
+            try:
+                stats = rift_import.import_rift(db, path)
+            except rift_import.RiftImportError as e:
+                return str(e)
+            finally:
+                path.unlink(missing_ok=True)
+            stats["at"] = time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime())
+            with db.connect() as conn:
+                conn.execute("INSERT OR REPLACE INTO app_settings(key, value) "
+                             "VALUES ('rift_import', ?)", (json.dumps(stats),))
+            syncer.trigger()  # names and corporations of the new counterparties
+            return None
+        err = await anyio.to_thread.run_sync(run)
+        if err:
+            return _redirect("/impostazioni?" + urlencode({"rift_err": err}) + "#rift")
+        return _redirect("/impostazioni?rift=1#rift")
 
     @page
     async def settings_refresh_prices(request: Request) -> Response:
@@ -945,6 +990,7 @@ def create_app(
         Route("/sync", sync_now, methods=["POST"]),
         Route("/impostazioni", settings_page, methods=["GET", "POST"]),
         Route("/impostazioni/prezzi/aggiorna", settings_refresh_prices, methods=["POST"]),
+        Route("/impostazioni/importa-rift", settings_import_rift, methods=["POST"]),
         Route("/industria", industry_home),
         Route("/industria/progetti", projects_page, methods=["GET", "POST"]),
         Route("/industria/progetti/{pid:int}", project_page, methods=["GET", "POST"]),

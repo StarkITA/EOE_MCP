@@ -513,6 +513,7 @@ class Syncer:
                  UNION SELECT first_party_id FROM journal WHERE NOT (first_party_id {NPC_IDS})
                  UNION SELECT second_party_id FROM journal WHERE NOT (second_party_id {NPC_IDS})
                  UNION SELECT client_id FROM transactions WHERE NOT (client_id {NPC_IDS})
+                 UNION SELECT character_id FROM own_characters
                ) WHERE id IS NOT NULL AND id NOT IN (SELECT id FROM names)""")]
         self._store_names(config, public, tokens, missing)
         self._refresh_affiliations(public, tokens)
