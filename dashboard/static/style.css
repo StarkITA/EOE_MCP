@@ -217,6 +217,9 @@ tr.dim td { opacity: .55; }
 .bnode-form input[type=number] { width: 64px; }
 .bnode-form input[type=text] { width: 130px; }
 .bnode-form label.wide select { max-width: 240px; }
+.price-cell { display: inline-flex; gap: 4px; align-items: center; justify-content: flex-end; margin: 0; }
+.price-cell input { width: 130px; text-align: right; }
+.price-cell button { padding: 2px 8px; }
 .bnode-actions { display: flex; flex-direction: column; gap: 6px; align-items: stretch; }
 .bnode-actions button { width: 100%; }
 button.building-btn { background: rgba(95, 179, 122, .14); border-color: #1d5a2a; color: var(--ok); }

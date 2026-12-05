@@ -202,7 +202,8 @@ def grouped_bars(points: Sequence[dict], series: Sequence[tuple[str, str, str]],
 
 
 def lines(points: Sequence[dict], series: Sequence[tuple[str, str, str]],
-          height: int = 240, width: int = 900, label_key: str = "date") -> str:
+          height: int = 240, width: int = 900, label_key: str = "date",
+          tick_from: int = 5) -> str:
     """Line chart with shared hover columns; series = [(key, label, color), ...]."""
     left, bottom, top, right = 64, 26, 10, 8
     if not points:
@@ -235,7 +236,7 @@ def lines(points: Sequence[dict], series: Sequence[tuple[str, str, str]],
                    f'fill="transparent" class="hover-col"{_tip(tip)}/>')
         if (i % step == 0 and n - 1 - i >= step / 2) or i == n - 1:
             out.append(f'<text x="{x:.1f}" y="{height - 8}" class="axis" text-anchor="middle">'
-                       f'{escape(p[label_key][5:])}</text>')
+                       f'{escape(p[label_key][tick_from:])}</text>')
     out.append("</svg>")
     return "".join(out)
 

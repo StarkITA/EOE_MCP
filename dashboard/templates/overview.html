@@ -41,9 +41,11 @@
 
 {% if tab == 'Tutto' %}
 <section class="panel">
-  <h2>{{ _("Patrimonio · ultimi 90 giorni") }}</h2>
+  <h2>{{ _("Patrimonio") }} · {{ period_label }}</h2>
+  {% if wealth_series and wealth_series[0].date > wealth_from %}<p class="muted small">{{ _("Il patrimonio viene registrato dal {date}, con il primo sync della dashboard.", date=wealth_series[0].date) }}</p>{% endif %}
   <div><span class="key"><span class="sw" style="background:#d28e05"></span>{{ _("Totale") }}</span><span class="key"><span class="sw" style="background:#338ced"></span>Wallet</span><span class="key"><span class="sw" style="background:#00a888"></span>{{ _("Asset") }}</span></div>
-  {{ charts.lines(wealth_series, [('total', _('Totale'), '#d28e05'), ('wallet', 'Wallet', '#338ced'), ('assets', _('Asset'), '#00a888')])|safe }}
+  {% if not wealth_series %}<p class="muted">{{ _("Nessun dato del patrimonio in questo periodo: viene registrato dal primo sync della dashboard.") }}</p>
+  {% else %}{{ charts.lines(wealth_series, [('total', _('Totale'), '#d28e05'), ('wallet', 'Wallet', '#338ced'), ('assets', _('Asset'), '#00a888')], tick_from=2 if wealth_series and wealth_series[0].date[:4] != wealth_series[-1].date[:4] else 5)|safe }}{% endif %}
 </section>
 {% endif %}
 {% endblock %}

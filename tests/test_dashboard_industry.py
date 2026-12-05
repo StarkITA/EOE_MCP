@@ -193,6 +193,25 @@ def test_project_flow(iweb, ienv):
     _add_blueprint(ienv["db"], 1, MAIN, 691, -1, me=10, te=20)
     r = client.get(url)
     assert "BPO posseduto" in r.text
+    pid = int(url.rstrip("/").rsplit("/", 1)[1])
+
+    # hand-set unit price of a bought material, from the list or the tree
+    node = f"{url}/nodi/34"
+    assert 'name="price"' in r.text and 'data-autosubmit="empty"' in r.text
+    client.post(node, data={"price": "1.234,5"})
+    assert ienv["db"].scalar(
+        "SELECT price FROM project_nodes WHERE project_id = ? AND type_id = 34", (pid,)) == 1234.5
+    r = client.post(node, data={"price": "oops"})  # unreadable: unchanged
+    assert ienv["db"].scalar(
+        "SELECT price FROM project_nodes WHERE project_id = ? AND type_id = 34", (pid,)) == 1234.5
+    assert "personalizzato" in r.text and 'value="clear_price"' in r.text
+    client.post(node, data={"action": "clear_price"})
+    assert ienv["db"].scalar(
+        "SELECT price FROM project_nodes WHERE project_id = ? AND type_id = 34", (pid,)) is None
+    client.post(node, data={"price": "2.5m"})
+    client.post(node, data={"price": ""})  # emptied field: market price again
+    assert ienv["db"].scalar(
+        "SELECT price FROM project_nodes WHERE project_id = ? AND type_id = 34", (pid,)) is None
 
     r = client.get("/industria/progetti")
     assert "Flotta Rifter" in r.text
@@ -731,3 +750,17 @@ def test_rift_upload_and_insight_detail(iweb, ienv, tmp_path):
     assert "contenuto non disponibile" not in r.text and "1 × Tritanium" in r.text
     r = client.get("/finanze?month=2026-06&view=insight&span=1&by=person&cp=2112000008")
     assert "transazione di mercato non disponibile" in r.text
+
+
+@pytest.mark.parametrize("raw,value", [
+    ("1234.5", 1234.5), ("1.234,5", 1234.5), ("1,234.5", 1234.5), ("12 000", 12000),
+    ("1.000.000", 1e6), ("2,5m", 2.5e6), ("800k", 8e5), ("3 ISK", 3), ("", None)])
+def test_parse_isk(raw, value):
+    assert ind.parse_isk(raw) == value
+
+
+@pytest.mark.parametrize("raw", ["abc", "-5", "1e999", "m"])
+def test_parse_isk_rejects(raw):
+    with pytest.raises(ValueError):
+        ind.parse_isk(raw)
+
