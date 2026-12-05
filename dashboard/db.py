@@ -238,6 +238,13 @@ CREATE TABLE IF NOT EXISTS names (
     system_id        INTEGER
 );
 
+CREATE TABLE IF NOT EXISTS affiliations (   -- corporation of other players (counterparties)
+    character_id     INTEGER PRIMARY KEY,
+    corporation_id   INTEGER,
+    alliance_id      INTEGER,
+    updated_at       TEXT
+);
+
 CREATE TABLE IF NOT EXISTS sync_state (
     character_id     INTEGER NOT NULL,        -- 0 for global datasets
     dataset          TEXT NOT NULL,

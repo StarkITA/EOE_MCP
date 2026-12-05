@@ -51,6 +51,19 @@ def resolve_names(client: ESIClient, ids: list[int]) -> list[dict[str, Any]]:
     return client.post("/universe/names/", json_data=ids, authenticated=False)
 
 
+def get_affiliations(client: ESIClient, character_ids: list[int]) -> list[dict[str, Any]]:
+    """Corporation/alliance of characters (POST /characters/affiliation/, 1000 ids a call).
+
+    Only character ids are valid: one corporation or NPC id fails its whole chunk.
+    """
+    out: list[dict[str, Any]] = []
+    ids = sorted(set(character_ids))
+    for i in range(0, len(ids), 1000):
+        out.extend(client.post("/characters/affiliation/", json_data=ids[i:i + 1000],
+                               authenticated=False) or [])
+    return out
+
+
 def search_characters(client: ESIClient, name: str) -> dict[str, Any]:
     """Search for characters by name."""
     return client.get("/characters/0/search/", params={"search": name, "categories": "character"})
