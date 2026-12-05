@@ -447,6 +447,20 @@ def test_rift_import_and_transfers(env, tmp_path):
     d = queries.counterparty_detail(db, "2026-06", "1", 2112000005, "person")
     assert d["name"] == "Rift Buyer" and d["count"] == 1 and d["rows"][0]["source"] == "market"
     assert d["rows"][0]["quantity"] == 4
+    # contract 555 (synced): MAIN issued it, giving Tritanium and asking Veldspar
+    d = queries.counterparty_detail(db, MONTH, "1", 2112000001, "person")
+    row = next(r for r in d["rows"] if r.get("contract_id") == 555)
+    c = row["contract"]
+    assert c["you_issued"]
+    assert [i["type_name"] for i in c["given"]] == ["Tritanium"]
+    assert [i["type_name"] for i in c["received"]] == ["Veldspar"]
+    assert c["items_value"] == pytest.approx(10 * 20 - 2_000_000 * 5)
+    # an imported entry whose contract was never synced says so
+    with db.connect() as conn:
+        conn.execute("UPDATE journal SET context_id = 999, context_id_type = 'contract_id' "
+                     "WHERE id = 9002")
+    d = queries.counterparty_detail(db, "2026-06", "1", 2112000006, "person")
+    assert d["rows"][0]["contract_id"] == 999 and d["rows"][0]["contract"] is None
     corp = queries.counterparty_detail(db, "2026-06", "1", 98000002, "corp")
     assert corp["income"] == pytest.approx(40e6)
 

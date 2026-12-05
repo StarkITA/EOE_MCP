@@ -622,7 +622,7 @@ def _counterparty_rows(db: Database, start: Optional[str], end: str,
                           ELSE j.first_party_id END AS cp, j.amount, j.category,
                      j.date, j.character_id, 'journal' AS source, j.ref_type,
                      j.description, j.reason, NULL AS type_id, NULL AS quantity,
-                     NULL AS unit_price
+                     NULL AS unit_price, j.context_id, j.context_id_type
               FROM journal j
               WHERE {COUNTED}
                 AND (j.ref_type != 'market_transaction' OR NOT EXISTS (
@@ -633,12 +633,45 @@ def _counterparty_rows(db: Database, start: Optional[str], end: str,
               SELECT t.client_id, CASE WHEN t.is_buy THEN -1 ELSE 1 END
                                   * t.quantity * t.unit_price, 'Mercato',
                      t.date, t.character_id, 'market', CASE WHEN t.is_buy THEN 'buy'
-                     ELSE 'sell' END, NULL, NULL, t.type_id, t.quantity, t.unit_price
+                     ELSE 'sell' END, NULL, NULL, t.type_id, t.quantity, t.unit_price, NULL, NULL
               FROM transactions t
               WHERE t.character_id IN {OWN} AND {' AND '.join(where_t)}
             ) WHERE cp IS NOT NULL AND cp != 0 AND NOT (cp {NPC_IDS})
               AND cp NOT IN {MINE} AND cp NOT IN {OWN_CORPS}{extra}
             ORDER BY date DESC""", (*params_j, *params_t, *params_o))
+
+
+def _contracts_with_items(db: Database, ids: set[int]) -> dict[int, dict]:
+    """Synced contracts with their items, seen from your side: "given" are the
+    items you handed over, "received" the ones you got."""
+    if not ids:
+        return {}
+    marks = ",".join("?" * len(ids))
+    mine = {r[0] for r in db.query(MINE[1:-1])}
+    out: dict[int, dict] = {}
+    for c in db.query(f"SELECT * FROM contracts WHERE contract_id IN ({marks})", tuple(ids)):
+        c = dict(c)
+        c["type_it"] = CONTRACT_TYPES_IT.get(c["type"] or "", c["type"] or "")
+        c["status_it"] = CONTRACT_STATUS_IT.get(c["status"] or "", c["status"] or "")
+        c["you_issued"] = c["issuer_id"] in mine
+        c["given"], c["received"], c["items_value"] = [], [], 0.0
+        out[c["contract_id"]] = c
+    for it in db.query(
+            f"""SELECT ci.contract_id, ci.type_id, ci.quantity, ci.is_included,
+                       n.name AS type_name, COALESCE(p.price, 0) AS price
+                FROM contract_items ci LEFT JOIN names n ON n.id = ci.type_id
+                LEFT JOIN est_prices p ON p.type_id = ci.type_id
+                WHERE ci.contract_id IN ({marks}) ORDER BY ci.record_id""", tuple(ids)):
+        c = out.get(it["contract_id"])
+        if c is None:
+            continue
+        item = {**dict(it), "value": it["quantity"] * it["price"],
+                "type_name": it["type_name"] or f"#{it['type_id']}"}
+        # is_included: offered by the issuer; asked otherwise
+        gave = bool(it["is_included"]) == c["you_issued"]
+        (c["given"] if gave else c["received"]).append(item)
+        c["items_value"] += item["value"] if not gave else -item["value"]
+    return out
 
 
 def counterparty_detail(db: Database, ym: str, span: str, cp: int, by: str,
@@ -655,7 +688,13 @@ def counterparty_detail(db: Database, ym: str, span: str, cp: int, by: str,
     chars = {c["character_id"]: c["name"] for c in characters(db)}
     types = {r["id"]: r["name"] for r in db.query(
         "SELECT id, name FROM names WHERE id IN (SELECT DISTINCT type_id FROM transactions)")}
+    contracts = _contracts_with_items(db, {r["context_id"] for r in rows
+                                           if r["context_id_type"] == "contract_id"
+                                           and r["context_id"]})
     for r in rows:
+        if r["context_id_type"] == "contract_id" and r["context_id"]:
+            r["contract"] = contracts.get(r["context_id"])
+            r["contract_id"] = r["context_id"]
         r["character_name"] = chars.get(r["character_id"], f"#{r['character_id']}")
         r["party_name"] = lookup.get(r["cp"], f"#{r['cp']}")
         r["type_name"] = types.get(r["type_id"], f"#{r['type_id']}") if r["type_id"] else None

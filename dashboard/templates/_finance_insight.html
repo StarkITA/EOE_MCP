@@ -28,7 +28,18 @@
     <tr><td class="muted">{{ e.date[:16]|replace('T', ' ') }}</td><td>{{ e.character_name }}</td>
       {% if by == 'corp' %}<td>{{ e.party_name }}</td>{% endif %}
       <td>{% if e.source == 'market' %}<span class="tag">{{ _("Vendita") if e.ref_type == 'sell' else _("Acquisto") }}</span>{% else %}<span class="tag">{{ cat_label(e.category) }}</span> {{ e.ref_type|ref_type }}{% endif %}</td>
-      <td class="muted">{% if e.source == 'market' %}{{ '{:,}'.format(e.quantity) }} × {{ e.type_name }} @ {{ e.unit_price|isk }}{% else %}{{ e.description or '' }}{% if e.reason %} · {{ e.reason }}{% endif %}{% endif %}</td>
+      <td class="muted">{% if e.source == 'market' %}{{ '{:,}'.format(e.quantity) }} × {{ e.type_name }} @ {{ e.unit_price|isk }}{% else %}{{ e.description or '' }}{% if e.reason %} · {{ e.reason }}{% endif %}{% endif %}
+        {% if e.contract_id %}{% set c = e.contract %}
+        <div class="contract-box">{% if c %}
+          <div>{{ _('Contratto') }} #{{ c.contract_id }} · {{ _(c.type_it) }} · {{ _(c.status_it) }}{% if c.title %} · “{{ c.title }}”{% endif %} · {{ _("emesso da te") if c.you_issued else _("emesso dalla controparte") }}</div>
+          {% for label, items in [(_("Hai dato"), c.given), (_("Hai ricevuto"), c.received)] if items %}
+          <div><b>{{ label }}:</b> {% for it in items[:12] %}{{ '{:,}'.format(it.quantity) }} × {{ it.type_name }}{% if not loop.last %}, {% endif %}{% endfor %}{% if items|length > 12 %} {{ _("+{n} altri", n=items|length - 12) }}{% endif %}</div>
+          {% endfor %}
+          {% if c.given or c.received %}<div class="muted">{{ _("Valore stimato oggetti (ricevuti − dati): {v} ISK", v=c.items_value|isk) }}</div>
+          {% elif c.type == 'courier' %}<div class="muted">{{ _("Corriere: nessun oggetto scambiato.") }}</div>
+          {% else %}<div class="muted">{{ _("Oggetti non ancora scaricati da ESI.") }}</div>{% endif %}
+        {% else %}<span class="muted">{{ _("Contratto #{id}: contenuto non disponibile (più vecchio dei 30 giorni che ESI mostra, o importato da RIFT, che non salva i contratti).", id=e.contract_id) }}</span>{% endif %}</div>
+        {% endif %}</td>
       <td class="num {{ 'pos' if e.amount > 0 else 'neg' }}">{{ '{:,.2f}'.format(e.amount) }}</td></tr>
     {% else %}<tr><td colspan="6" class="muted">{{ _("Nessun movimento.") }}</td></tr>{% endfor %}
   </table></div>
