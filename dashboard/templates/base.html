@@ -19,7 +19,7 @@
     <img src="{{ IMAGE_SERVER }}/characters/{{ user.character_id }}/portrait?size=64" alt="">
     <span>{{ user.name }}</span>
     <a href="/impostazioni" class="settings-link{{ ' on' if path.startswith('/impostazioni') }}" title="Impostazioni" aria-label="Impostazioni">⚙</a>
-    <form method="post" action="/logout"><button class="ghost" type="submit">Esci</button></form>
+    <form method="post" action="/logout" data-sync><button class="ghost" type="submit">Esci</button></form>
   </div>
   {% endif %}
 </header>

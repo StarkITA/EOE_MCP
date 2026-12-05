@@ -5,7 +5,7 @@
   <div><h1>Personaggi</h1><div class="sub">{{ chars|length }} collegati · gli stessi del server MCP</div></div>
   <div class="filters">
     <form method="post" action="/sync"><input type="hidden" name="next" value="/personaggi"><button class="ghost" type="submit">Sincronizza tutti ora</button></form>
-    <form method="post" action="/personaggi/aggiungi"><button type="submit">+ Aggiungi personaggio</button></form>
+    <form method="post" action="/personaggi/aggiungi" data-sync><button type="submit">+ Aggiungi personaggio</button></form>
   </div>
 </div>
 {% if added %}<div class="notice">Personaggio collegato: il primo sync parte subito, i dati arrivano in qualche minuto.</div>{% endif %}
