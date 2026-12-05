@@ -471,9 +471,10 @@ breakdown. It runs next to the MCP server, on its **own domain and port**
 linked in one shows up in the other, and token refreshes are safe across the
 two processes (file lock on `tokens.json`).
 
-**Pages** (UI in Italian): Panoramica (month income, ISK/hour, ISK/day, best
-activity, donuts by source and by character, daily income, wealth over 90
-days; tabs per activity), Finanze (12-month income vs expenses, per-category
+**Pages** (UI in Italian): Panoramica (income for a month, a date range or
+everything ("Tutto"), ISK/hour, ISK/day, best activity, donuts by source and by
+character, income per day, or per month for ranges over three months, wealth
+over 90 days; tabs per activity), Finanze (12-month income vs expenses, per-category
 table, paginated wallet journal with filters), Mercato (sales, buys, fees, top
 items, open orders, recent transactions), Contratti (ISK per contract: type,
 counterparty, items given/asked, linked journal entries), Asset (value by character and by

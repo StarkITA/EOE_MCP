@@ -13,7 +13,7 @@ import sys
 import time
 from pathlib import Path
 from typing import Callable, Optional
-from datetime import timedelta
+from datetime import date, datetime, timedelta, timezone
 from urllib.parse import urlencode, urlparse
 
 import anyio
@@ -302,6 +302,12 @@ def create_app(
 
     # ── pages ───────────────────────────────────────────────────
 
+    def _date(value: Optional[str]) -> Optional[date]:
+        try:
+            return date.fromisoformat(value) if value else None
+        except ValueError:
+            return None
+
     def _int(value: Optional[str]) -> Optional[int]:
         try:
             return int(value) if value else None
@@ -310,21 +316,42 @@ def create_app(
 
     @page
     async def overview(request: Request) -> Response:
-        ym = queries.valid_month(request.query_params.get("month"))
-        tab = request.query_params.get("tab", "Tutto")
+        qp = request.query_params
+        ym = queries.valid_month(qp.get("month"))
+        tab = qp.get("tab", "Tutto")
         if tab not in TABS:
             tab = "Tutto"
         category = None if tab == "Tutto" else tab
+        kind = qp.get("period") if qp.get("period") in ("range", "all") else "month"
+        today = datetime.now(timezone.utc).date()
+        date_from = _date(qp.get("from")) or date.fromisoformat(queries.month_bounds(ym)[0])
+        date_to = _date(qp.get("to")) or min(
+            date.fromisoformat(queries.month_bounds(ym)[1]) - timedelta(days=1), today)
+        if date_to < date_from:
+            date_from, date_to = date_to, date_from
 
         def build() -> dict:
+            if kind == "all":
+                period = queries.data_bounds(db)
+                label = t("Tutto") + f" ({period[0]} → {today.isoformat()})"
+            elif kind == "range":
+                period = (date_from.isoformat(), (date_to + timedelta(days=1)).isoformat())
+                label = f"{date_from.isoformat()} → {date_to.isoformat()}"
+            else:
+                period, label = ym, queries.month_label(ym)
             return {
-                "ov": queries.overview(db, ym, category),
+                "ov": queries.overview(db, period, category),
                 "months": queries.available_months(db),
                 "wealth": queries.wealth_now(db),
                 "wealth_series": queries.wealth_series(db, 90),
+                "period_label": label,
             }
         data = await anyio.to_thread.run_sync(build)
-        return render(request, "overview.html", ym=ym, tab=tab, tabs=TABS, **data)
+        query = urlencode({"period": kind, "month": ym, **(
+            {"from": date_from.isoformat(), "to": date_to.isoformat()} if kind == "range" else {})})
+        return render(request, "overview.html", ym=ym, tab=tab, tabs=TABS, period=kind,
+                      date_from=date_from.isoformat(), date_to=date_to.isoformat(),
+                      period_query=query, **data)
 
     @page
     async def finance(request: Request) -> Response:

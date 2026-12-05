@@ -486,3 +486,42 @@ def test_rift_import_and_transfers(env, tmp_path):
         with zipfile.ZipFile(bad, "w") as z:
             z.writestr("notes.txt", "hi")
         rift_import.import_rift(db, bad)
+
+
+def test_overview_date_range_and_all(env):
+    from datetime import date, timedelta
+
+    db, syncer = env["db"], env["syncer"]
+    syncer.run_once()
+    d0, d1 = queries.month_bounds(MONTH)
+    by_month = queries.overview(db, MONTH)
+    by_range = queries.overview(db, (d0, d1))
+    assert by_range["total"].total == pytest.approx(by_month["total"].total)
+    assert by_range["bucket"] == "day" and by_range["expenses"] == pytest.approx(5e6)
+
+    first, tomorrow = queries.data_bounds(db)
+    assert first <= NOW.date().isoformat()
+    assert tomorrow == (datetime.now(timezone.utc).date() + timedelta(days=1)).isoformat()
+    everything = queries.overview(db, (first, tomorrow))
+    assert everything["total"].total == pytest.approx(217e6)
+
+    long = queries.overview(db, ((date.fromisoformat(tomorrow) - timedelta(days=400)).isoformat(),
+                                 tomorrow))
+    assert long["bucket"] == "month" and long["total"].total == pytest.approx(217e6)
+    # an empty range is not an error
+    assert queries.overview(db, ("2001-01-01", "2001-01-10"))["total"].total == 0
+
+
+def test_overview_period_selector(web):
+    client, exchanged = web
+    sso(client, exchanged, make_token(MAIN, "Main Pilot"))
+    page = client.get("/?period=all").text
+    assert "217.00 M ISK" in page and "Tutto" in page
+    d0, d1 = queries.month_bounds(MONTH)
+    page = client.get(f"/?period=range&from={d0}&to={d0}").text  # a single day
+    assert 'name="from"' in page and f'value="{d0}"' in page
+    # reversed dates are swapped, broken ones fall back to the month
+    assert client.get(f"/?period=range&from={d1}&to={d0}").status_code == 200
+    assert client.get("/?period=range&from=nope&to=").status_code == 200
+    page = client.get(f"/?period=range&from={d0}&to={d1}&tab=Ratting").text
+    assert "period=range" in page
