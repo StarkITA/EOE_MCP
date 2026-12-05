@@ -532,8 +532,9 @@ characters, sync status, missing scopes, add/unlink, sync now).
   estimate). From then on manufacturing and reaction jobs whose product the
   project builds are linked automatically (when another running project
   builds the same product they are offered instead; a job taken out is never
-  re-linked; "Sposta in…" on a ledger row moves it to another tracked
-  project, which keeps it); market buys and finished item exchanges of items the project
+  re-linked; "Sposta in…" on a ledger row moves it to any other project, which keeps
+  it and starts tracking from the entry's date if it was not tracked; the
+  start date can be changed later); market buys and finished item exchanges of items the project
   buys are offered under "Da collegare", linkable in part (a unit belongs to
   one project). Manual entries (acquisition or build, optionally item and
   quantity, e.g. stock), optional transport cost in ISK/m³ (SDE volume x

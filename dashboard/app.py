@@ -659,6 +659,8 @@ def create_app(
                 data = _project_plan(pid)
                 estimate = data["plan"]["build_cost"] if data and data["plan"] else None
                 real_costs.start(db, pid, d.isoformat(), estimate)
+            elif action == "start_date" and _date(f.get("date")):
+                real_costs.set_start(db, pid, _date(f.get("date")).isoformat())
             elif action == "close":
                 real_costs.close(db, pid)
             elif action == "reopen":

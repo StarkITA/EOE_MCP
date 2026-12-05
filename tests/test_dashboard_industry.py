@@ -882,5 +882,15 @@ def test_real_costs_flow(iweb, ienv):
     # moving it back clears the "not again" mark of the project it returns to
     assert real_costs.move_entry(db, pid2, job_entry, pid)
     assert ("job", 7001) not in real_costs._dismissed(db, pid)
+    # to a project not tracked yet: tracking starts on the entry's date
+    pid3 = ind.create_project(db, "Non monitorato", "Test Sotiyo", None, True, False)
+    assert "non monitorato: parte da questa voce" in client.get(f"{url}?tab=costi").text
+    assert real_costs.move_entry(db, pid, job_entry, pid3)
+    started = ind.get_project(db, pid3)["started_at"]
+    assert started and started[:10] == db.scalar(
+        "SELECT date FROM project_costs WHERE id = ?", (job_entry,))[:10]
+    # the start date can be moved later
+    client.post(costs, data={"action": "start_date", "date": "2026-01-15"})
+    assert ind.get_project(db, pid)["started_at"] == "2026-01-15T00:00:00Z"
     ind.delete_project(db, pid)
     assert not db.scalar("SELECT COUNT(*) FROM project_costs WHERE project_id = ?", (pid,))
